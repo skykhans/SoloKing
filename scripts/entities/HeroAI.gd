@@ -8,7 +8,20 @@ var _strafe_sign: float = 1.0
 var _strafe_timer: float = 0.0
 var _waypoints: Array[Vector3] = []
 var _retreating: bool = false
+var _tower_retreat_timer: float = 0.0
 var _aggro_target: UnitBase = null
+var _avoid_sign: float = 1.0
+var _avoid_timer: float = 0.0
+var _nav_path: Array[Vector3] = []
+var _nav_goal: Vector3 = Vector3.INF
+var _nav_timer: float = 0.0
+var _rally_pos: Vector3 = Vector3.ZERO
+var _rally_timer: float = 0.0
+
+
+func set_rally(pos: Vector3, dur: float = 6.0) -> void:
+	_rally_pos = pos
+	_rally_timer = dur
 
 
 func setup(p_hero: HeroUnit, p_arena: Node3D) -> void:
@@ -35,6 +48,10 @@ func _process(dt: float) -> void:
 		_strafe_sign *= -1.0
 
 	_think_timer -= dt
+	if _tower_retreat_timer > 0.0:
+		_tower_retreat_timer = maxf(0.0, _tower_retreat_timer - dt)
+	if _rally_timer > 0.0:
+		_rally_timer = maxf(0.0, _rally_timer - dt)
 	if _think_timer <= 0.0:
 		_think_timer = 0.14 if GameState.ai_difficulty == "hard" else 0.22
 		_periodic_decisions()
@@ -82,9 +99,10 @@ func _periodic_decisions() -> void:
 	var danger_tower := _is_under_enemy_tower_aggro()
 	if danger_tower:
 		_retreating = true
+		_tower_retreat_timer = 1.8
 	elif hero.hp < hero.max_hp * 0.25:
 		_retreating = true
-	elif _retreating and hero.hp > hero.max_hp * 0.72:
+	elif _retreating and _tower_retreat_timer <= 0.0 and hero.hp > hero.max_hp * 0.72:
 		_retreating = false
 
 	# 回城判定
@@ -103,7 +121,7 @@ func _execute_movement_and_combat(dt: float) -> void:
 		var fountain: Vector3 = arena.get_fountain_pos(hero.team)
 		var d := _flat_dist(hero.global_position, fountain)
 		if d > 3.5:
-			hero.move_in_dir(fountain - hero.global_position, dt)
+			_move_along_nav(fountain, dt)
 			if hero.summoner_id == "flash" and hero.summoner_cd <= 0.0 and hero.hp < hero.max_hp * 0.18:
 				hero.cast_summoner_skill(fountain)
 		else:
@@ -114,18 +132,38 @@ func _execute_movement_and_combat(dt: float) -> void:
 	var target := _select_best_target()
 	_aggro_target = target
 
-	# 若是打野位且附近无敌军英雄/兵线，优先清野
-	if hero.assigned_lane == "JUNGLE" and target == null and arena.has_method("get_nearest_jungle_monster"):
+	# 打野位优先清野；线上英雄空窗期顺路争夺河道之灵
+	if target == null and arena.has_method("get_nearest_jungle_monster"):
 		var mob: UnitBase = arena.get_nearest_jungle_monster(hero.global_position, hero.team)
-		if mob != null and _flat_dist(hero.global_position, mob.global_position) < 28.0:
-			target = mob
+		if mob != null:
+			var md := _flat_dist(hero.global_position, mob.global_position)
+			if hero.assigned_lane == "JUNGLE" and md < 48.0:
+				target = mob
+			elif hero.hp > hero.max_hp * 0.72 and mob.get("kind") == "river_spirit" and md < 15.0:
+				target = mob
+
+	# 若收到集合信号且当前未撤退
+	if _rally_timer > 0.0 and target == null:
+		if _flat_dist(hero.global_position, _rally_pos) > 4.0:
+			_move_along_nav(_rally_pos, dt)
+			return
 
 	if target != null:
 		var dist := _flat_dist(hero.global_position, target.global_position)
-		# 不要无兵线硬抗防御塔
-		if _would_enter_unsafe_tower(target.global_position):
+		var desired_range := hero.attack_range + target.unit_radius * 0.45
+		if hero.hero_id == "zhugeliang":
+			desired_range = maxf(4.8, desired_range - 0.6)
+
+		# 仅当自身需要踏入无兵线保护的敌方防御塔射程内时才撤退
+		var stand_pos := target.global_position
+		if dist > desired_range:
+			var to_t := (target.global_position - hero.global_position).normalized()
+			stand_pos = target.global_position - to_t * (desired_range * 0.85)
+		else:
+			stand_pos = hero.global_position
+		if _would_enter_unsafe_tower(stand_pos):
 			var safe_pos := _get_lane_anchor_behind_wave()
-			hero.move_in_dir(safe_pos - hero.global_position, dt)
+			_move_along_nav(safe_pos, dt)
 			return
 
 		# 英雄技能连招
@@ -135,26 +173,22 @@ func _execute_movement_and_combat(dt: float) -> void:
 		if hero.hero_id == "machao" and not hero.machao_lunge_ready:
 			var spear: Projectile = arena.find_nearest_machao_spear(hero)
 			if spear != null and _flat_dist(hero.global_position, spear.global_position) < 7.5:
-				hero.move_in_dir(spear.global_position - hero.global_position, dt)
+				_move_with_avoidance(spear.global_position - hero.global_position, dt)
 				if dist <= hero.attack_range + 0.5:
 					hero.perform_basic_attack(target)
 				return
 
-		var desired_range := hero.attack_range + target.unit_radius * 0.45
-		if hero.hero_id == "zhugeliang":
-			desired_range = maxf(4.8, desired_range - 0.6)
-
 		if dist > desired_range:
-			hero.move_in_dir(target.global_position - hero.global_position, dt)
+			_move_along_nav(target.global_position, dt)
 		else:
 			# 普攻与走A微操
 			hero.perform_basic_attack(target)
 			if hero.hero_id == "guanyu":
 				# 关羽不断环绕走位保持冲锋能量
 				var tangent := Vector3(-(target.global_position.z - hero.global_position.z), 0.0, target.global_position.x - hero.global_position.x).normalized() * _strafe_sign
-				hero.move_in_dir(tangent, dt)
+				_move_with_avoidance(tangent, dt)
 			elif hero.hero_id == "zhugeliang" and dist < 3.6:
-				hero.move_in_dir(hero.global_position - target.global_position, dt)
+				_move_with_avoidance(hero.global_position - target.global_position, dt)
 			else:
 				hero.walk_speed_norm = 0.0
 	else:
@@ -164,9 +198,43 @@ func _execute_movement_and_combat(dt: float) -> void:
 			advance_pos = _get_lane_anchor_behind_wave()
 		var d := _flat_dist(hero.global_position, advance_pos)
 		if d > 1.8:
-			hero.move_in_dir(advance_pos - hero.global_position, dt)
+			_move_along_nav(advance_pos, dt)
 		else:
 			hero.walk_speed_norm = 0.0
+
+
+func _move_along_nav(dest: Vector3, dt: float) -> void:
+	_nav_timer -= dt
+	if _nav_path.is_empty() or _nav_timer <= 0.0 or _nav_goal == Vector3.INF or _flat_dist(_nav_goal, dest) > 2.2:
+		_nav_timer = 0.40
+		_nav_goal = dest
+		if arena and arena.has_method("find_nav_path"):
+			_nav_path = arena.find_nav_path(hero.global_position, dest)
+		else:
+			_nav_path = [dest]
+	while _nav_path.size() > 1 and _flat_dist(hero.global_position, _nav_path[0]) <= 0.9:
+		_nav_path.remove_at(0)
+	var next_wp: Vector3 = _nav_path[0] if _nav_path.size() > 0 else dest
+	_move_with_avoidance(next_wp - hero.global_position, dt)
+
+
+func _move_with_avoidance(raw_dir: Vector3, dt: float) -> void:
+	var flat := Vector3(raw_dir.x, 0.0, raw_dir.z)
+	if flat.length_squared() < 0.001:
+		hero.walk_speed_norm = 0.0
+		return
+	var dir := flat.normalized()
+	if _avoid_timer > 0.0:
+		_avoid_timer -= dt
+		dir = (dir + Vector3(-dir.z, 0.0, dir.x) * (_avoid_sign * 1.15)).normalized()
+	var prev_pos := hero.global_position
+	hero.move_in_dir(dir, dt)
+	var moved := Vector2(hero.global_position.x - prev_pos.x, hero.global_position.z - prev_pos.z).length()
+	var expected := hero.get_effective_move_speed() * dt
+	if expected > 0.02 and moved < expected * 0.25:
+		if _avoid_timer <= 0.0:
+			_avoid_sign *= -1.0
+		_avoid_timer = 0.55
 
 
 func _try_hero_skills(target: UnitBase, dist: float) -> void:

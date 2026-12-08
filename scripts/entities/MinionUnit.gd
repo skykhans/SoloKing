@@ -8,6 +8,7 @@ var wp_index: int = 0
 var gold_reward: int = 38
 var exp_reward: float = 55.0
 var _aggro_target: UnitBase = null
+var _scan_timer: float = 0.0
 
 
 func setup(p_arena: Node3D, p_team: int, p_lane: String, p_kind: String, p_wps: Array[Vector3], match_minutes: float) -> void:
@@ -85,7 +86,12 @@ func _process(dt: float) -> void:
 	if is_stunned():
 		return
 
-	_aggro_target = _pick_target()
+	_scan_timer -= dt
+	if _aggro_target != null and (not is_instance_valid(_aggro_target) or not _aggro_target.alive or not _aggro_target.is_visible_to(team) or _flat_dist(_aggro_target.global_position) > 9.5):
+		_aggro_target = null
+	if _scan_timer <= 0.0:
+		_scan_timer = randf_range(0.14, 0.22)
+		_aggro_target = _pick_target()
 	if _aggro_target != null:
 		var d := _flat_dist(_aggro_target.global_position)
 		var eff_range := attack_range + _aggro_target.unit_radius * 0.5

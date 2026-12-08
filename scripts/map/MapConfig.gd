@@ -128,9 +128,11 @@ static func _build_5v5() -> Dictionary:
 		{"id": "red_bramble_r", "type": "red_buff", "name": "腥红石像", "pos": mirror_xz(Vector3(-4.0, 0.0, 29.0))},
 		{"id": "blue_boar_r", "type": "boar", "name": "山猪精", "pos": mirror_xz(Vector3(24.0, 0.0, 30.0))},
 
-		# 河道大型史诗野怪：暗影主宰 & 暴君
+		# 河道大型史诗野怪：暗影主宰 & 暴君 + 河道之灵
 		{"id": "overlord", "type": "boss_overlord", "name": "暗影主宰", "pos": Vector3(-26.0, 0.0, -26.0)},
 		{"id": "tyrant", "type": "boss_tyrant", "name": "暴君", "pos": Vector3(26.0, 0.0, 26.0)},
+		{"id": "river_top", "type": "river_spirit", "name": "河道之灵", "pos": Vector3(-8.5, 0.0, -8.5)},
+		{"id": "river_bot", "type": "river_spirit", "name": "河道之灵", "pos": Vector3(8.5, 0.0, 8.5)},
 	]
 
 	return {
@@ -214,7 +216,9 @@ static func _build_1v1() -> Dictionary:
 		"heal_relics": heal_relics,
 		"bushes": bushes,
 		"obstacles": obstacles,
-		"jungle_camps": [],
+		"jungle_camps": [
+			{"id": "river_1v1", "type": "river_spirit", "name": "河道之灵", "pos": Vector3(0.0, 0.0, -6.5)},
+		],
 		"team_size": 1,
 		"wave_interval": 19.0,
 		"passive_gold_per_sec": 7.5,

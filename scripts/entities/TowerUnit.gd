@@ -12,6 +12,9 @@ var _crystal_ring: Node3D = null
 var _aggro_offender: UnitBase = null
 var _aggro_timer: float = 0.0
 var has_minion_protection: bool = false
+var _scan_timer: float = 0.0
+var _lock_beam: MeshInstance3D = null
+var _lock_mat: StandardMaterial3D = null
 
 
 func setup(p_arena: Node3D, p_team: int, p_lane: String, p_tier: int, p_name: String, pos: Vector3, is_1v1: bool = false) -> void:
@@ -63,11 +66,26 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_tier: int, p_name: St
 	t.rings = 48
 	t.ring_segments = 4
 	_range_ring.mesh = t
+	_range_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_range_mat = HeroMeshFactory.make_mat(Color(0.25, 0.65, 1.0, 0.28), 0.2, 0.0, 1.2, 0.28)
 	_range_ring.material_override = _range_mat
 	_range_ring.position.y = 0.06
 	_range_ring.scale = Vector3(attack_range, 1.0, attack_range)
 	add_child(_range_ring)
+
+	# 塔锁定激光指示线（零帧分配复用）
+	_lock_beam = MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.045
+	bm.bottom_radius = 0.045
+	bm.height = 1.0
+	bm.radial_segments = 6
+	_lock_beam.mesh = bm
+	_lock_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_lock_mat = HeroMeshFactory.make_mat(Color(1.0, 0.25, 0.22, 0.72), 0.2, 0.0, 2.0, 0.72)
+	_lock_beam.material_override = _lock_mat
+	_lock_beam.visible = false
+	add_child(_lock_beam)
 
 
 func notify_hero_aggro(offender: UnitBase) -> void:
@@ -104,13 +122,45 @@ func _process(dt: float) -> void:
 		if _aggro_timer <= 0.0:
 			_aggro_offender = null
 
-	_update_protection_and_target()
-	_update_range_ring_color()
+	_scan_timer -= dt
+	if _scan_timer <= 0.0:
+		_scan_timer = 0.14
+		_update_protection_and_target()
+		_update_range_ring_color()
 
 	if current_target != null and is_instance_valid(current_target) and current_target.alive:
+		_update_lock_beam()
 		if attack_cooldown <= 0.0:
 			_fire_tower_shot(current_target)
 			attack_cooldown = 1.0 / maxf(0.4, attack_speed)
+	elif _lock_beam:
+		_lock_beam.visible = false
+
+
+func _update_lock_beam() -> void:
+	if _lock_beam == null or current_target == null:
+		return
+	var start_p := global_position + Vector3(0.0, 4.1 if tier < 3 else 3.2, 0.0)
+	var end_p := current_target.global_position + Vector3(0.0, 1.1, 0.0)
+	var diff := end_p - start_p
+	var dist := diff.length()
+	if dist < 0.1:
+		_lock_beam.visible = false
+		return
+	_lock_beam.visible = true
+	_lock_beam.global_position = (start_p + end_p) * 0.5
+	var dir := diff / dist
+	var up_v := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.FORWARD
+	_lock_beam.look_at(end_p, up_v)
+	_lock_beam.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+	_lock_beam.scale = Vector3(1.0, dist, 1.0)
+	if _lock_mat:
+		if current_target.is_hero():
+			_lock_mat.albedo_color = Color(1.0, 0.20, 0.18, 0.78)
+			_lock_mat.emission = Color(1.0, 0.20, 0.18)
+		else:
+			_lock_mat.albedo_color = Color(0.28, 0.72, 1.0, 0.45) if team == GameState.TEAM_BLUE else Color(1.0, 0.65, 0.22, 0.48)
+			_lock_mat.emission = _lock_mat.albedo_color
 
 
 func _update_protection_and_target() -> void:

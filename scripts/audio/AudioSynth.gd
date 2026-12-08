@@ -53,6 +53,8 @@ func _build_all_clips() -> void:
 	_clips["gong"] = _make_chord(0.75, [130.81, 196.0, 261.63, 311.13], 0.48, false)
 	_clips["ui_click"] = _make_two_tone(0.07, 740.0, 920.0, 0.22)
 	_clips["recall"] = _make_arpeggio(0.48, [440.0, 554.37, 659.25, 880.0], 0.25)
+	_clips["ping"] = _make_two_tone(0.14, 987.77, 1318.51, 0.28)
+	_clips["crit"] = _make_sweep(0.16, 760.0, 260.0, 0.42, 0.44)
 
 
 func _samples_to_wav(samples: PackedFloat32Array) -> AudioStreamWAV:

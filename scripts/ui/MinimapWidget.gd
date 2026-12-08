@@ -5,6 +5,12 @@ signal minimap_pan(world_pos: Vector3)
 
 var arena: Node3D = null
 var _dragging: bool = false
+var _redraw_timer: float = 0.0
+var _pings: Array[Dictionary] = []
+
+
+func add_ping(world_pos: Vector3, col: Color) -> void:
+	_pings.append({"pos": world_pos, "color": col, "age": 0.0, "dur": 2.4})
 
 
 func _ready() -> void:
@@ -42,8 +48,15 @@ func _world_to_map(pos: Vector3, bounds: Rect2) -> Vector2:
 	return Vector2(clampf(u, 0.0, 1.0) * size.x, clampf(v, 0.0, 1.0) * size.y)
 
 
-func _process(_dt: float) -> void:
-	queue_redraw()
+func _process(dt: float) -> void:
+	for i in range(_pings.size() - 1, -1, -1):
+		_pings[i]["age"] += dt
+		if _pings[i]["age"] >= _pings[i]["dur"]:
+			_pings.remove_at(i)
+	_redraw_timer -= dt
+	if _redraw_timer <= 0.0:
+		_redraw_timer = 0.05
+		queue_redraw()
 
 
 func _draw() -> void:
@@ -74,13 +87,20 @@ func _draw() -> void:
 		draw_line(br, tr, Color(0.34, 0.31, 0.26, 0.85), 5.0)
 		draw_line(bl, tr, Color(0.34, 0.31, 0.26, 0.85), 5.0)
 
-	# 野怪营地
+	# 野怪营地与史诗龙坑倒计时
+	var font := GameState.get_ui_font()
 	if arena.has_method("get_jungle_monsters"):
 		for m in arena.get_jungle_monsters():
+			var p := _world_to_map(m.global_position, bounds)
 			if m.alive:
-				var p := _world_to_map(m.global_position, bounds)
-				var col := Color(0.75, 0.40, 1.0) if m.kind == "boss_overlord" else (Color(1.0, 0.78, 0.25) if m.kind == "boss_tyrant" else Color(0.65, 0.72, 0.42))
-				draw_circle(p, 4.5 if m.is_boss() else 2.5, col)
+				var col := Color(0.75, 0.40, 1.0) if m.kind == "boss_overlord" else (Color(1.0, 0.78, 0.25) if m.kind == "boss_tyrant" else (Color(0.28, 0.94, 0.68) if m.kind == "river_spirit" else Color(0.65, 0.72, 0.42)))
+				draw_circle(p, 5.0 if m.is_boss() else 2.6, col)
+				if font and m.is_boss():
+					var tag := "主" if m.kind == "boss_overlord" else "暴"
+					draw_string(font, p + Vector2(-4.5, 3.5), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+			elif m.is_boss() and m.respawn_timer > 0.0 and font:
+				draw_circle(p, 6.0, Color(0.10, 0.12, 0.18, 0.85))
+				draw_string(font, p + Vector2(-6.0, 3.5), "%d" % ceili(m.respawn_timer), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.85, 0.85, 0.90))
 
 	# 防御塔与水晶
 	if arena.has_method("get_all_towers"):
@@ -100,7 +120,6 @@ func _draw() -> void:
 				draw_circle(p, 1.7, col)
 
 	# 英雄
-	var font := GameState.get_ui_font()
 	if arena.has_method("get_all_heroes"):
 		for h in arena.get_all_heroes():
 			if not h.alive or not h.is_visible_to(GameState.TEAM_BLUE):
@@ -112,6 +131,15 @@ func _draw() -> void:
 			if font:
 				var ch := String(h.unit_name).substr(0, 1)
 				draw_string(font, p + Vector2(-5.0, 4.0), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
+
+	# 信号光波
+	for pg in _pings:
+		var pp := _world_to_map(pg["pos"], bounds)
+		var t: float = float(pg["age"]) / float(pg["dur"])
+		var r: float = 5.0 + fmod(t * 2.5, 1.0) * 16.0
+		var c: Color = pg["color"]
+		c.a = clampf(1.0 - t, 0.0, 1.0)
+		draw_arc(pp, r, 0.0, TAU, 20, c, 2.0)
 
 	# 相机视野框
 	if arena.has_method("get_camera_focus_world"):

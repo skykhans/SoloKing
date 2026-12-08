@@ -24,9 +24,14 @@ var _cam_focus: Vector3 = Vector3.ZERO
 var _cam_locked: bool = true
 var _cam_zoom: float = 1.0
 var _mid_dragging: bool = false
+var _shake_intensity: float = 0.0
+var _shake_timer: float = 0.0
+var _tower_alert_cd: Dictionary = {}
 
 var _move_target: Vector3 = Vector3.ZERO
+var _move_path: Array[Vector3] = []
 var _has_move_target: bool = false
+var _nav_grid: NavGrid = null
 var _attack_target: UnitBase = null
 var _aiming_slot: int = -1
 var _skill_indicator: SkillIndicator = null
@@ -48,6 +53,8 @@ func _ready() -> void:
 	_setup_environment_and_camera()
 	var built := MapBuilder.build_map(self, map_config)
 	_bushes = built["bushes"]
+	_nav_grid = NavGrid.new()
+	_nav_grid.build(map_config["bounds"], _obstacles)
 
 	_spawn_structures()
 	_spawn_heal_relics()
@@ -65,20 +72,38 @@ func _ready() -> void:
 func _setup_environment_and_camera() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.08, 0.12, 0.18)
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.12, 0.22, 0.38)
+	sky_mat.sky_horizon_color = Color(0.38, 0.48, 0.56)
+	sky_mat.ground_bottom_color = Color(0.08, 0.12, 0.16)
+	sky_mat.ground_horizon_color = Color(0.24, 0.30, 0.34)
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.46, 0.50, 0.58)
+	env.ambient_light_color = Color(0.42, 0.48, 0.58)
 	env.ambient_light_energy = 1.05
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.22, 0.30, 0.40)
+	env.fog_density = 0.0022
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-54.0, 32.0, 0.0)
-	sun.light_energy = 1.45
-	sun.light_color = Color(1.0, 0.96, 0.88)
+	sun.rotation_degrees = Vector3(-52.0, 34.0, 0.0)
+	sun.light_energy = 1.48
+	sun.light_color = Color(1.0, 0.95, 0.84)
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 58.0
 	add_child(sun)
+
+	var fill_light := DirectionalLight3D.new()
+	fill_light.rotation_degrees = Vector3(-35.0, -140.0, 0.0)
+	fill_light.light_energy = 0.42
+	fill_light.light_color = Color(0.45, 0.68, 1.0)
+	add_child(fill_light)
 
 	_camera = Camera3D.new()
 	_camera.fov = 44.0
@@ -246,6 +271,7 @@ func _setup_hud() -> void:
 		_cam_locked = false
 		_cam_focus = wp
 	)
+	_hud.quick_signal_pressed.connect(_on_quick_signal)
 	_hud.return_to_menu_requested.connect(func():
 		get_tree().paused = false
 		get_tree().change_scene_to_file("res://scenes/MainMenu.tscn")
@@ -279,6 +305,7 @@ func _process(dt: float) -> void:
 	_update_heal_relics(dt)
 	_update_bushes_and_visibility()
 	_process_player_input(dt)
+	_apply_unit_separation(dt)
 	_update_camera(dt)
 	_cleanup_dead_minions()
 
@@ -303,13 +330,21 @@ func _unhandled_input(event: InputEvent) -> void:
 					else:
 						_hud.toggle_pause()
 				KEY_P:
+					_cancel_aim()
 					_hud.toggle_shop()
 				KEY_TAB:
+					_cancel_aim()
 					_hud.toggle_scoreboard()
 				KEY_Y:
 					_cam_locked = not _cam_locked
 					if _cam_locked and _player:
 						_cam_focus = _player.global_position
+				KEY_F1:
+					_on_quick_signal("attack")
+				KEY_F2:
+					_on_quick_signal("retreat")
+				KEY_F3:
+					_on_quick_signal("rally")
 				KEY_B:
 					if _player:
 						_player.start_recall()
@@ -393,11 +428,13 @@ func _handle_world_click(screen_pos: Vector2, is_right: bool) -> void:
 		if clicked_enemy != null:
 			_attack_target = clicked_enemy
 			_has_move_target = false
+			_player.cancel_recall()
 			SkillVFX.spawn_ring(self, clicked_enemy.global_position, 1.4, Color(1.0, 0.35, 0.30), 0.25)
 			return
 
 	_attack_target = null
 	_move_target = resolve_unit_position(wp, _player.unit_radius, false)
+	_move_path = find_nav_path(_player.global_position, _move_target)
 	_has_move_target = true
 	_player.cancel_recall()
 	SkillVFX.spawn_ring(self, _move_target, 0.9, Color(0.35, 0.92, 0.55), 0.24, 0.2)
@@ -449,9 +486,17 @@ func _process_player_input(dt: float) -> void:
 		return
 
 	if _has_move_target:
-		var diff := Vector3(_move_target.x - _player.global_position.x, 0.0, _move_target.z - _player.global_position.z)
-		if diff.length() <= 0.35:
+		while _move_path.size() > 1:
+			var wp_now: Vector3 = _move_path[0]
+			if Vector2(wp_now.x - _player.global_position.x, wp_now.z - _player.global_position.z).length() <= 0.65:
+				_move_path.remove_at(0)
+			else:
+				break
+		var cur_wp: Vector3 = _move_path[0] if _move_path.size() > 0 else _move_target
+		var diff := Vector3(cur_wp.x - _player.global_position.x, 0.0, cur_wp.z - _player.global_position.z)
+		if diff.length() <= 0.35 and _move_path.size() <= 1:
 			_has_move_target = false
+			_move_path.clear()
 			_player.walk_speed_norm = 0.0
 		else:
 			_player.move_in_dir(diff, dt)
@@ -517,6 +562,8 @@ func _begin_aim(slot: int) -> void:
 	if _player == null or not _player.can_cast_skill(slot):
 		return
 	_aiming_slot = slot
+	if _hud:
+		_hud.set_aim_hint(true)
 
 
 func _release_aim(slot: int) -> void:
@@ -524,6 +571,8 @@ func _release_aim(slot: int) -> void:
 		return
 	_aiming_slot = -1
 	_skill_indicator.hide_indicator()
+	if _hud:
+		_hud.set_aim_hint(false)
 	if _player == null or not _player.can_cast_skill(slot):
 		return
 	var sk: Dictionary = _player.hero_def["skills"][slot]
@@ -534,6 +583,8 @@ func _release_aim(slot: int) -> void:
 func _cancel_aim() -> void:
 	_aiming_slot = -1
 	_skill_indicator.hide_indicator()
+	if _hud:
+		_hud.set_aim_hint(false)
 
 
 func _get_smart_aim_pos(max_range: float) -> Vector3:
@@ -549,16 +600,21 @@ func _get_smart_aim_pos(max_range: float) -> Vector3:
 		if not near_hud_wheel and flat.length() >= 0.8:
 			return wp
 
-	# 智能锁定范围内最近敌方英雄或单位
-	var foes: Array = get_units_in_radius(_player.global_position, maxf(6.0, max_range), _player.team, true, true)
+	# 智能锁定范围内最近敌方单位（优先英雄，其次小兵/野怪，最后建筑）
+	var foes: Array = get_units_in_radius(_player.global_position, maxf(6.0, max_range), _player.team, true, false)
 	var best_u: UnitBase = null
-	var best_d := 99999.0
+	var best_score := -99999.0
 	for f in foes:
 		if not f.is_visible_to(_player.team):
 			continue
 		var d := Vector2(f.global_position.x - _player.global_position.x, f.global_position.z - _player.global_position.z).length()
-		if d < best_d:
-			best_d = d
+		var score := -d
+		if f.is_hero():
+			score += 200.0
+		elif not f.is_structure():
+			score += 100.0
+		if score > best_score:
+			best_score = score
 			best_u = f
 	if best_u != null:
 		return best_u.global_position
@@ -578,6 +634,11 @@ func _screen_to_ground(screen_pos: Vector2) -> Vector3:
 	return hit as Vector3
 
 
+func add_camera_shake(intensity: float, duration: float) -> void:
+	_shake_intensity = maxf(_shake_intensity, intensity)
+	_shake_timer = maxf(_shake_timer, duration)
+
+
 func _update_camera(dt: float) -> void:
 	if _camera == null:
 		return
@@ -588,9 +649,17 @@ func _update_camera(dt: float) -> void:
 	_cam_focus.x = clampf(_cam_focus.x, -hx, hx)
 	_cam_focus.z = clampf(_cam_focus.z, -hz, hz)
 
+	var shake_off := Vector3.ZERO
+	if _shake_timer > 0.0:
+		_shake_timer = maxf(0.0, _shake_timer - dt)
+		var mag := _shake_intensity * clampf(_shake_timer / 0.25, 0.0, 1.0)
+		shake_off = Vector3(randf_range(-mag, mag), randf_range(-mag * 0.5, mag * 0.5), randf_range(-mag, mag))
+		if _shake_timer <= 0.0:
+			_shake_intensity = 0.0
+
 	var offset := Vector3(0.0, 18.5, 14.5) * _cam_zoom
-	_camera.global_position = _cam_focus + offset
-	_camera.look_at(_cam_focus, Vector3.UP)
+	_camera.global_position = _cam_focus + offset + shake_off
+	_camera.look_at(_cam_focus + shake_off * 0.35, Vector3.UP)
 
 
 # === 兵线、血包、草丛、位置碰撞与单位查询 ===
@@ -849,15 +918,28 @@ func spawn_machao_spear(owner_hero: HeroUnit, pos: Vector3) -> void:
 	if not is_instance_valid(owner_hero) or not owner_hero.alive:
 		return
 	var active_spears: Array[Projectile] = []
-	for s in _spears:
-		if is_instance_valid(s) and s.owner_unit == owner_hero and s.kind == "machao_spear":
+	for i in range(_spears.size() - 1, -1, -1):
+		var s := _spears[i]
+		if not is_instance_valid(s):
+			_spears.remove_at(i)
+		elif s.owner_unit == owner_hero and s.kind == "machao_spear":
 			active_spears.append(s)
 	if active_spears.size() >= 3:
-		active_spears[0].queue_free()
+		var oldest := active_spears[active_spears.size() - 1]
+		_spears.erase(oldest)
+		oldest.queue_free()
 	var sp := Projectile.new()
 	add_child(sp)
 	sp.setup_spear_plant(self, owner_hero, resolve_unit_position(pos, 0.5, false))
 	_spears.append(sp)
+
+
+func count_machao_spears(owner_hero: HeroUnit) -> int:
+	var c := 0
+	for s in _spears:
+		if is_instance_valid(s) and s.owner_unit == owner_hero and s.kind == "machao_spear":
+			c += 1
+	return c
 
 
 func find_nearest_machao_spear(owner_hero: HeroUnit) -> Projectile:
@@ -870,19 +952,80 @@ func find_nearest_machao_spear(owner_hero: HeroUnit) -> Projectile:
 			_spears.remove_at(i)
 		elif s.owner_unit == owner_hero and s.kind == "machao_spear":
 			var d := Vector2(s.global_position.x - owner_hero.global_position.x, s.global_position.z - owner_hero.global_position.z).length()
-			if d < best_d and d <= 14.0:
+			if d < best_d and d <= 18.0:
 				best_d = d
 				best = s
 		i -= 1
 	return best
 
 
+func _apply_unit_separation(dt: float) -> void:
+	var step := clampf(dt * 8.0, 0.05, 0.4)
+	# 英雄间局部软排斥，避免近战重叠糊成一团
+	var hc := _heroes.size()
+	for i in hc:
+		var a := _heroes[i]
+		if not is_instance_valid(a) or not a.alive or a.dash_active:
+			continue
+		for j in range(i + 1, hc):
+			var b := _heroes[j]
+			if not is_instance_valid(b) or not b.alive or b.dash_active:
+				continue
+			var dx := b.global_position.x - a.global_position.x
+			var dz := b.global_position.z - a.global_position.z
+			var min_d := a.unit_radius + b.unit_radius
+			var d2 := dx * dx + dz * dz
+			if d2 < min_d * min_d:
+				var d := sqrt(maxf(0.0001, d2))
+				var push := (min_d - d) * 0.5 * step
+				var nx := dx / d if d > 0.001 else 1.0
+				var nz := dz / d if d > 0.001 else 0.0
+				a.translate_planar(Vector3(-nx * push, 0.0, -nz * push))
+				b.translate_planar(Vector3(nx * push, 0.0, nz * push))
+
+	# 小兵间局部软排斥（限制仅处理相邻近小兵）
+	var mc := _minions.size()
+	for i in mc:
+		var a := _minions[i]
+		if not is_instance_valid(a) or not a.alive:
+			continue
+		for j in range(i + 1, mc):
+			var b := _minions[j]
+			if not is_instance_valid(b) or not b.alive:
+				continue
+			var dx := b.global_position.x - a.global_position.x
+			var dz := b.global_position.z - a.global_position.z
+			if absf(dx) > 1.6 or absf(dz) > 1.6:
+				continue
+			var min_d := a.unit_radius + b.unit_radius
+			var d2 := dx * dx + dz * dz
+			if d2 < min_d * min_d:
+				var d := sqrt(maxf(0.0001, d2))
+				var push := (min_d - d) * 0.45 * step
+				var nx := dx / d if d > 0.001 else 0.707
+				var nz := dz / d if d > 0.001 else 0.707
+				a.translate_planar(Vector3(-nx * push, 0.0, -nz * push))
+				b.translate_planar(Vector3(nx * push, 0.0, nz * push))
+
+
 # === 战斗回调与播报 ===
-func on_unit_damaged(victim: UnitBase, attacker: UnitBase, _amount: float, _dmg_type: String, _is_crit: bool, _tag: String) -> void:
+func on_unit_damaged(victim: UnitBase, attacker: UnitBase, _amount: float, _dmg_type: String, _is_crit: bool, tag: String) -> void:
+	if tag == "burn" or tag == "thorns":
+		return
+	if victim.is_structure() and victim.team == GameState.TEAM_BLUE and attacker != null and attacker.is_hero():
+		var last_t: float = float(_tower_alert_cd.get(victim, -99.0))
+		if match_time - last_t >= 12.0:
+			_tower_alert_cd[victim] = match_time
+			if _hud:
+				_hud.add_minimap_ping(victim.global_position, Color(1.0, 0.28, 0.25))
+				_hud.push_kill_feed("我方%s正在遭受攻击！" % victim.unit_name, Color(1.0, 0.45, 0.32))
+			AudioSynth.play("ping", -11.0)
 	if victim.is_hero() and attacker.is_hero() and victim.team != attacker.team:
 		for tw in _towers:
 			if tw.alive and tw.team == victim.team:
-				tw.notify_hero_aggro(attacker)
+				var dv := Vector2(victim.global_position.x - tw.global_position.x, victim.global_position.z - tw.global_position.z).length()
+				if dv <= tw.attack_range + 2.0:
+					tw.notify_hero_aggro(attacker)
 
 
 func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
@@ -893,6 +1036,8 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		var mn := victim as MinionUnit
 		if killer_hero != null and killer_hero.team != mn.team:
 			killer_hero.gain_gold(mn.gold_reward)
+			if killer_hero == _player:
+				spawn_floating_text(mn.global_position + Vector3(0, 2.0, 0), "+%d金" % mn.gold_reward, Color(1.0, 0.88, 0.25), 1.1)
 		for h in _heroes:
 			if h.alive and h.team != mn.team:
 				if Vector2(h.global_position.x - mn.global_position.x, h.global_position.z - mn.global_position.z).length() <= 11.5:
@@ -906,6 +1051,8 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		if killer_hero != null:
 			killer_hero.gain_gold(jb.gold_reward)
 			killer_hero.gain_exp(jb.exp_reward)
+			if killer_hero == _player:
+				spawn_floating_text(jb.global_position + Vector3(0, 2.5, 0), "+%d金" % jb.gold_reward, Color(1.0, 0.88, 0.25), 1.25)
 			if jb.kind == "blue_buff":
 				killer_hero.blue_buff_timer = 70.0
 				killer_hero.recalc_stats()
@@ -937,6 +1084,7 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		var tw := victim as TowerUnit
 		tw.visible = false
 		SkillVFX.spawn_burst_orb(self, tw.global_position, 2.8, Color(1.0, 0.55, 0.22), 0.55)
+		add_camera_shake(0.32, 0.28)
 		AudioSynth.play("gong", -5.0)
 		if tw.tier == 3:
 			_end_match(tw.team == GameState.TEAM_RED)
@@ -961,8 +1109,13 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		else:
 			red_kills += 1
 
-		var k_name: String = (killer as UnitBase).unit_name if killer is UnitBase else "防御塔"
-		var msg := "%s 击败了 %s" % [k_name, vh.unit_name]
+		var k_team_tag := ""
+		if killer is UnitBase:
+			k_team_tag = "[我方]" if (killer as UnitBase).team == GameState.TEAM_BLUE else "[敌方]"
+		var k_name: String = (k_team_tag + (killer as UnitBase).unit_name) if killer is UnitBase else "防御塔"
+		var v_team_tag := "[敌方]" if vh.team == GameState.TEAM_RED else "[我方]"
+		var shutdown_tag: String = " [终结 %d 连杀]" % vh.last_shutdown_streak if vh.last_shutdown_streak >= 3 else ""
+		var msg := "%s 击败了 %s%s%s" % [k_name, v_team_tag, vh.unit_name, shutdown_tag]
 		_hud.push_kill_feed(msg, Color(0.42, 0.88, 1.0) if vh.team == GameState.TEAM_RED else Color(1.0, 0.42, 0.38))
 
 		if not first_blood_done and killer_hero != null:
@@ -974,12 +1127,23 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 			var m_str: String = multi_names.get(mini(5, killer_hero.multi_kill_count), "五连绝世！")
 			_hud.show_banner("%s · %s" % [killer_hero.unit_name, m_str], 3.0, Color(1.0, 0.82, 0.22))
 			AudioSynth.play("kill", -4.0)
+		elif killer_hero != null and vh.last_shutdown_streak >= 3:
+			_hud.show_banner("终结！ %s 终结了 %s！" % [killer_hero.unit_name, vh.unit_name], 3.0, Color(1.0, 0.56, 0.22))
+			AudioSynth.play("kill", -4.0)
+		elif killer_hero != null and killer_hero.kill_streak >= 3:
+			var streak_names: Dictionary = {3: "锋芒毕露！", 4: "无人能挡！", 5: "横扫千军！"}
+			var s_str: String = streak_names.get(killer_hero.kill_streak, "天下无双！")
+			_hud.show_banner("%s · %s" % [killer_hero.unit_name, s_str], 2.8, Color(0.98, 0.78, 0.28))
+			AudioSynth.play("kill", -5.0)
+		if killer_hero == _player:
+			spawn_floating_text(vh.global_position + Vector3(0, 2.7, 0), "+击败赏金!", Color(1.0, 0.88, 0.25), 1.3)
 
 
 func _end_match(blue_won: bool) -> void:
 	if match_ended:
 		return
 	match_ended = true
+	_cancel_aim()
 	AudioSynth.play("gong" if blue_won else "ult", -4.0)
 	var p := _player
 	var mins := int(match_time) / 60
@@ -993,6 +1157,35 @@ func _end_match(blue_won: bool) -> void:
 
 
 # === Getter 接口供 HUD / AI / 小地图调用 ===
+func _on_quick_signal(sig_type: String) -> void:
+	if _player == null:
+		return
+	var pos := _player.global_position
+	var col := Color(0.38, 0.88, 1.0)
+	var msg := "请求集合！"
+	if sig_type == "attack":
+		col = Color(1.0, 0.40, 0.32)
+		msg = "发起进攻！"
+	elif sig_type == "retreat":
+		col = Color(1.0, 0.84, 0.28)
+		msg = "注意撤退！"
+	_hud.push_kill_feed("[信号] %s：%s" % [_player.unit_name, msg], col)
+	_hud.add_minimap_ping(pos, col)
+	SkillVFX.spawn_ring(self, pos, 2.8, col, 0.45)
+	AudioSynth.play("ping", -6.0)
+	if sig_type == "attack" or sig_type == "rally":
+		for h in _heroes:
+			if h != _player and h.team == _player.team and h.alive and h.ai_controller != null:
+				if h.global_position.distance_to(pos) <= 28.0:
+					h.ai_controller.call("set_rally", pos, 6.0)
+
+
+func find_nav_path(from_pos: Vector3, to_pos: Vector3) -> Array[Vector3]:
+	if _nav_grid == null:
+		return [Vector3(to_pos.x, 0.0, to_pos.z)]
+	return _nav_grid.find_path(from_pos, to_pos)
+
+
 func get_map_bounds() -> Rect2:
 	return map_config["bounds"]
 

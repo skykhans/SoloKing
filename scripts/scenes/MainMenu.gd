@@ -127,10 +127,7 @@ func _build_layout() -> void:
 	for hid in HeroData.HERO_ORDER:
 		var hdef := HeroData.get_hero(hid)
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(0, 68)
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.text = "  %s · %s\n  [%s] %s" % [hdef["name"], hdef["title"], hdef["role"], hdef["weapon"]]
-		btn.add_theme_font_size_override("font_size", 14)
+		btn.custom_minimum_size = Vector2(0, 70)
 		var id_copy := hid
 		btn.pressed.connect(func():
 			AudioSynth.play("ui_click")
@@ -138,6 +135,40 @@ func _build_layout() -> void:
 		)
 		left_vb.add_child(btn)
 		_hero_btns[hid] = btn
+
+		var row := HBoxContainer.new()
+		row.set_anchors_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 8
+		row.offset_right = -8
+		row.offset_top = 6
+		row.offset_bottom = -6
+		row.add_theme_constant_override("separation", 10)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(row)
+
+		var badge := HeroPortraitBadge.new()
+		badge.custom_minimum_size = Vector2(52, 52)
+		badge.setup(hid, GameState.TEAM_BLUE)
+		row.add_child(badge)
+
+		var txt_vb := VBoxContainer.new()
+		txt_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		txt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(txt_vb)
+
+		var l1 := Label.new()
+		l1.text = "%s · %s" % [hdef["name"], hdef["title"]]
+		l1.add_theme_font_size_override("font_size", 15)
+		l1.add_theme_color_override("font_color", Color(1.0, 0.92, 0.65))
+		l1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		txt_vb.add_child(l1)
+
+		var l2 := Label.new()
+		l2.text = "[%s] %s" % [hdef["role"], hdef["weapon"]]
+		l2.add_theme_font_size_override("font_size", 12)
+		l2.add_theme_color_override("font_color", Color(0.75, 0.84, 0.94))
+		l2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		txt_vb.add_child(l2)
 
 	var ctrl_hint := Label.new()
 	ctrl_hint.text = "操作：WASD/右键移动 | 空格普攻\nQ/E/R 技能 | F 召唤师技能\nB 回城 | H 恢复 | P 商店"
@@ -192,23 +223,40 @@ func _build_layout() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42, 32, 0)
 	sun.light_energy = 1.65
+	sun.light_color = Color(1.0, 0.95, 0.84)
 	sv.add_child(sun)
 
-	var cam := Camera3D.new()
-	cam.fov = 40.0
-	sv.add_child(cam)
-	cam.look_at_from_position(Vector3(0.0, 2.35, 4.4), Vector3(0.0, 1.15, 0.0), Vector3.UP)
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-25, -145, 0)
+	rim.light_energy = 0.65
+	rim.light_color = Color(0.42, 0.72, 1.0)
+	sv.add_child(rim)
 
-	# 汉白玉石台底座
+	var cam := Camera3D.new()
+	cam.fov = 38.0
+	sv.add_child(cam)
+	cam.look_at_from_position(Vector3(0.0, 2.35, 4.65), Vector3(0.0, 1.15, 0.0), Vector3.UP)
+
+	# 汉白玉八卦石台底座
 	var pedestal := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 1.35
-	cyl.bottom_radius = 1.55
+	cyl.top_radius = 1.38
+	cyl.bottom_radius = 1.62
 	cyl.height = 0.28
+	cyl.radial_segments = 8
 	pedestal.mesh = cyl
-	pedestal.material_override = HeroMeshFactory.make_mat(Color(0.24, 0.28, 0.36), 0.45, 0.4)
+	pedestal.material_override = ArtMaterials.get_road_square_mat()
 	pedestal.position = Vector3(0, -0.14, 0)
 	sv.add_child(pedestal)
+
+	var ped_ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 1.36
+	tor.outer_radius = 1.46
+	ped_ring.mesh = tor
+	ped_ring.material_override = HeroMeshFactory.make_mat(Color(0.95, 0.78, 0.26), 0.25, 0.85, 0.6)
+	ped_ring.position = Vector3(0, 0.01, 0)
+	sv.add_child(ped_ring)
 
 	_preview_pivot = Node3D.new()
 	_preview_pivot.rotation.y = -0.55
@@ -291,11 +339,13 @@ func _select_hero(hid: String) -> void:
 	]
 
 	for c in _preview_pivot.get_children():
+		_preview_pivot.remove_child(c)
 		c.queue_free()
 	var model := HeroMeshFactory.build_hero_visual(hid, GameState.TEAM_BLUE, true)
 	_preview_pivot.add_child(model)
 
 	for c in _skills_box.get_children():
+		_skills_box.remove_child(c)
 		c.queue_free()
 
 	var pas: Dictionary = hdef["passive"]

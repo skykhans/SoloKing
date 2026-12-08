@@ -40,26 +40,28 @@ func _init_theme() -> void:
 	theme.default_font_size = 15
 
 	var btn_normal := StyleBoxFlat.new()
-	btn_normal.bg_color = Color(0.11, 0.15, 0.23, 0.94)
-	btn_normal.border_color = Color(0.68, 0.54, 0.25, 0.9)
+	btn_normal.bg_color = Color(0.09, 0.13, 0.21, 0.94)
+	btn_normal.border_color = Color(0.72, 0.56, 0.24, 0.92)
 	btn_normal.set_border_width_all(2)
-	btn_normal.set_corner_radius_all(6)
+	btn_normal.set_corner_radius_all(8)
+	btn_normal.shadow_size = 3
+	btn_normal.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
 	btn_normal.content_margin_left = 10
 	btn_normal.content_margin_right = 10
 	btn_normal.content_margin_top = 6
 	btn_normal.content_margin_bottom = 6
 
 	var btn_hover := btn_normal.duplicate()
-	btn_hover.bg_color = Color(0.18, 0.24, 0.36, 0.98)
-	btn_hover.border_color = Color(0.95, 0.78, 0.36, 1.0)
+	btn_hover.bg_color = Color(0.16, 0.23, 0.35, 0.98)
+	btn_hover.border_color = Color(0.98, 0.80, 0.38, 1.0)
 
 	var btn_pressed := btn_normal.duplicate()
-	btn_pressed.bg_color = Color(0.08, 0.11, 0.17, 0.98)
-	btn_pressed.border_color = Color(1.0, 0.85, 0.45, 1.0)
+	btn_pressed.bg_color = Color(0.06, 0.09, 0.15, 0.98)
+	btn_pressed.border_color = Color(1.0, 0.88, 0.48, 1.0)
 
 	var btn_disabled := btn_normal.duplicate()
-	btn_disabled.bg_color = Color(0.08, 0.09, 0.12, 0.65)
-	btn_disabled.border_color = Color(0.32, 0.32, 0.35, 0.5)
+	btn_disabled.bg_color = Color(0.07, 0.08, 0.11, 0.65)
+	btn_disabled.border_color = Color(0.32, 0.32, 0.36, 0.5)
 
 	theme.set_stylebox("normal", "Button", btn_normal)
 	theme.set_stylebox("hover", "Button", btn_hover)
@@ -70,10 +72,12 @@ func _init_theme() -> void:
 	theme.set_color("font_disabled_color", "Button", Color(0.55, 0.55, 0.58, 0.8))
 
 	var panel_sb := StyleBoxFlat.new()
-	panel_sb.bg_color = Color(0.07, 0.10, 0.16, 0.92)
-	panel_sb.border_color = Color(0.58, 0.46, 0.22, 0.85)
+	panel_sb.bg_color = Color(0.06, 0.09, 0.15, 0.92)
+	panel_sb.border_color = Color(0.64, 0.50, 0.22, 0.90)
 	panel_sb.set_border_width_all(2)
-	panel_sb.set_corner_radius_all(8)
+	panel_sb.set_corner_radius_all(10)
+	panel_sb.shadow_size = 5
+	panel_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
 	theme.set_stylebox("panel", "PanelContainer", panel_sb)
 	theme.set_stylebox("panel", "Panel", panel_sb)
 

@@ -63,6 +63,19 @@ func setup(p_arena: Node3D, data: Dictionary) -> void:
 			respawn_duration = 55.0
 			gold_reward = 105
 			exp_reward = 140.0
+		"river_spirit":
+			max_hp = 1450.0
+			ad = 25.0
+			armor = 30.0
+			mr = 30.0
+			attack_range = 2.2
+			attack_speed = 0.80
+			move_speed = 5.0
+			unit_radius = 0.72
+			leash_radius = 7.5
+			respawn_duration = 60.0
+			gold_reward = 130
+			exp_reward = 150.0
 		_:
 			max_hp = 1650.0
 			ad = 78.0
@@ -150,6 +163,13 @@ func _process(dt: float) -> void:
 			if attack_cooldown <= 0.0:
 				trigger_attack_anim()
 				current_target.take_damage(self, ad, "physical", false, "monster")
+				if is_boss() and arena:
+					var ring_col := Color(0.82, 0.45, 1.0) if kind == "boss_overlord" else Color(1.0, 0.72, 0.25)
+					SkillVFX.spawn_ring(arena, global_position, 3.2, ring_col, 0.28)
+					var near_foes: Array = arena.get_units_in_radius(global_position, 3.4, GameState.TEAM_NEUTRAL, true, true)
+					for foe in near_foes:
+						if foe != current_target and is_instance_valid(foe) and foe.alive:
+							foe.take_damage(self, ad * 0.55, "physical", false, "boss_cleave")
 				attack_cooldown = 1.0 / maxf(0.4, attack_speed)
 		else:
 			move_in_dir(current_target.global_position - global_position, dt)

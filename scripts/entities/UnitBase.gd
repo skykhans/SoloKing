@@ -75,10 +75,32 @@ var last_combat_time: float = -99.0
 var visual_root: Node3D = null
 var body_node: Node3D = null
 var weapon_pivot: Node3D = null
+var offhand_pivot: Node3D = null
+var left_leg_pivot: Node3D = null
+var right_leg_pivot: Node3D = null
+var cape_pivot: Node3D = null
+var horse_legs: Array[Node3D] = []
 var anim_time: float = 0.0
 var attack_anim_timer: float = 0.0
+var attack_swing_alt: bool = false
 var walk_speed_norm: float = 0.0
 var _shield_bubble: MeshInstance3D = null
+
+
+func bind_anim_nodes() -> void:
+	if visual_root == null:
+		return
+	body_node = visual_root.find_child("Body", true, false)
+	weapon_pivot = visual_root.find_child("WeaponPivot", true, false)
+	offhand_pivot = visual_root.find_child("OffhandPivot", true, false)
+	left_leg_pivot = visual_root.find_child("LeftLeg", true, false)
+	right_leg_pivot = visual_root.find_child("RightLeg", true, false)
+	cape_pivot = visual_root.find_child("CapePivot", true, false)
+	horse_legs.clear()
+	for i in 4:
+		var hl := visual_root.find_child("HorseLeg%d" % i, true, false) as Node3D
+		if hl != null:
+			horse_legs.append(hl)
 
 
 func is_hero() -> bool:
@@ -168,23 +190,54 @@ func update_visual_anim(dt: float) -> void:
 	if body_node == null:
 		return
 	anim_time += dt
-	if walk_speed_norm > 0.05 and alive:
-		body_node.position.y = absf(sin(anim_time * 10.0)) * 0.12
-		body_node.rotation.z = sin(anim_time * 10.0) * 0.04
+	var stride := sin(anim_time * 12.0)
+	var is_moving := walk_speed_norm > 0.05 and alive
+	if is_moving:
+		body_node.position.y = absf(stride) * 0.11
+		body_node.rotation.z = stride * 0.035
+		body_node.rotation.x = lerpf(body_node.rotation.x, -0.14 * walk_speed_norm, clampf(dt * 10.0, 0.0, 1.0))
 	else:
 		body_node.position.y = lerpf(body_node.position.y, 0.0, clampf(dt * 10.0, 0.0, 1.0))
 		body_node.rotation.z = lerpf(body_node.rotation.z, 0.0, clampf(dt * 10.0, 0.0, 1.0))
+		body_node.rotation.x = lerpf(body_node.rotation.x, 0.0, clampf(dt * 10.0, 0.0, 1.0))
+
+	if left_leg_pivot and right_leg_pivot:
+		var leg_ang := stride * 0.55 * walk_speed_norm if is_moving else 0.0
+		left_leg_pivot.rotation.x = lerpf(left_leg_pivot.rotation.x, leg_ang, clampf(dt * 14.0, 0.0, 1.0))
+		right_leg_pivot.rotation.x = lerpf(right_leg_pivot.rotation.x, -leg_ang, clampf(dt * 14.0, 0.0, 1.0))
+
+	if horse_legs.size() == 4:
+		var fl := sin(anim_time * 13.0) * 0.62 * walk_speed_norm if is_moving else 0.0
+		var bl := sin(anim_time * 13.0 + 0.8) * 0.55 * walk_speed_norm if is_moving else 0.0
+		horse_legs[0].rotation.x = fl
+		horse_legs[2].rotation.x = fl * 0.85
+		horse_legs[1].rotation.x = -bl
+		horse_legs[3].rotation.x = -bl * 0.85
+
+	if cape_pivot:
+		var cape_ang := (0.25 + 0.42 * walk_speed_norm + sin(anim_time * 7.5) * 0.08) if is_moving else (0.08 + sin(anim_time * 2.5) * 0.04)
+		cape_pivot.rotation.x = lerpf(cape_pivot.rotation.x, cape_ang, clampf(dt * 10.0, 0.0, 1.0))
 
 	if weapon_pivot != null:
 		if attack_anim_timer > 0.0:
 			var t := 1.0 - (attack_anim_timer / 0.24)
-			weapon_pivot.rotation.x = sin(t * PI) * -1.1
+			var swing := sin(t * PI)
+			if offhand_pivot != null and attack_swing_alt:
+				offhand_pivot.rotation.x = swing * -1.2
+				weapon_pivot.rotation.x = lerpf(weapon_pivot.rotation.x, 0.0, clampf(dt * 12.0, 0.0, 1.0))
+			else:
+				weapon_pivot.rotation.x = swing * -1.2
+				weapon_pivot.rotation.y = swing * 0.45
 		else:
 			weapon_pivot.rotation.x = lerpf(weapon_pivot.rotation.x, 0.0, clampf(dt * 12.0, 0.0, 1.0))
+			weapon_pivot.rotation.y = lerpf(weapon_pivot.rotation.y, 0.0, clampf(dt * 12.0, 0.0, 1.0))
+			if offhand_pivot:
+				offhand_pivot.rotation.x = lerpf(offhand_pivot.rotation.x, 0.0, clampf(dt * 12.0, 0.0, 1.0))
 
 
 func trigger_attack_anim() -> void:
 	attack_anim_timer = 0.24
+	attack_swing_alt = not attack_swing_alt
 
 
 func face_dir(dir: Vector3) -> void:
@@ -219,12 +272,25 @@ func apply_shield(amount: float, duration: float) -> void:
 		return
 	shield = maxf(shield, amount) if duration > 0.5 else shield + amount
 	shield_timer = maxf(shield_timer, duration)
+	_ensure_shield_bubble()
+
+
+func add_shield(amount: float, duration: float) -> void:
+	if not alive or amount <= 0.0:
+		return
+	shield += amount
+	shield_timer = maxf(shield_timer, duration)
+	_ensure_shield_bubble()
+
+
+func _ensure_shield_bubble() -> void:
 	if _shield_bubble == null and visual_root != null:
 		_shield_bubble = MeshInstance3D.new()
 		var sp := SphereMesh.new()
 		sp.radius = unit_radius * 1.45
 		sp.height = unit_radius * 2.9
 		_shield_bubble.mesh = sp
+		_shield_bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_shield_bubble.material_override = HeroMeshFactory.make_mat(Color(0.98, 0.85, 0.35, 0.24), 0.2, 0.1, 0.9, 0.24)
 		_shield_bubble.position = Vector3(0.0, 1.1, 0.0)
 		visual_root.add_child(_shield_bubble)
@@ -341,6 +407,9 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 
 		if has_method("on_hit_item_reactions"):
 			call("on_hit_item_reactions", src_u, final_dmg, dmg_type, tag)
+
+		if src_u.has_method("trigger_echo_passive") and tag != "aa" and tag != "burn" and tag != "thorns" and tag != "echo" and tag != "tower" and tag != "":
+			src_u.call("trigger_echo_passive", global_position)
 
 		if arena and arena.has_method("on_unit_damaged"):
 			arena.on_unit_damaged(self, src_u, final_dmg + absorbed, dmg_type, is_crit, tag)
