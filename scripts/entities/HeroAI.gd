@@ -1,0 +1,302 @@
+class_name HeroAI
+extends Node
+
+var hero: HeroUnit = null
+var arena: Node3D = null
+var _think_timer: float = 0.0
+var _strafe_sign: float = 1.0
+var _strafe_timer: float = 0.0
+var _waypoints: Array[Vector3] = []
+var _retreating: bool = false
+var _aggro_target: UnitBase = null
+
+
+func setup(p_hero: HeroUnit, p_arena: Node3D) -> void:
+	hero = p_hero
+	arena = p_arena
+	_think_timer = randf_range(0.05, 0.25)
+	_strafe_sign = 1.0 if randf() > 0.5 else -1.0
+	if arena and arena.has_method("get_lane_waypoints"):
+		var lane := hero.assigned_lane
+		if lane == "JUNGLE":
+			lane = "MID"
+		_waypoints = arena.get_lane_waypoints(hero.team, lane)
+
+
+func _process(dt: float) -> void:
+	if hero == null or not is_instance_valid(hero) or not hero.alive or arena == null:
+		return
+	if hero.is_stunned() or hero.dash_active:
+		return
+
+	_strafe_timer -= dt
+	if _strafe_timer <= 0.0:
+		_strafe_timer = randf_range(1.2, 2.5)
+		_strafe_sign *= -1.0
+
+	_think_timer -= dt
+	if _think_timer <= 0.0:
+		_think_timer = 0.14 if GameState.ai_difficulty == "hard" else 0.22
+		_periodic_decisions()
+
+	_execute_movement_and_combat(dt)
+
+
+func _periodic_decisions() -> void:
+	# 自动加点与买装
+	if hero.skill_points > 0:
+		hero.auto_upgrade_skill()
+	var rec := hero.get_recommended_next_items()
+	if rec.size() > 0 and hero.can_buy_item(rec[0]):
+		hero.buy_item(rec[0])
+
+	# 回血与召唤师技能判断
+	if hero.hp < hero.max_hp * 0.55 and hero.recovery_cd <= 0.0:
+		hero.cast_recovery()
+
+	if hero.summoner_cd <= 0.0:
+		match hero.summoner_id:
+			"purify":
+				if hero.is_stunned() or hero.slow_timer > 0.4:
+					hero.cast_summoner_skill(hero.global_position)
+			"heal":
+				if hero.hp < hero.max_hp * 0.35:
+					hero.cast_summoner_skill(hero.global_position)
+			"frenzy":
+				if _aggro_target != null and _aggro_target.is_hero() and hero.hp < hero.max_hp * 0.80:
+					hero.cast_summoner_skill(hero.global_position)
+			"execute":
+				var near_heroes: Array = arena.get_units_in_radius(hero.global_position, 4.3, hero.team, true, true)
+				for h in near_heroes:
+					if h.hp < h.max_hp * 0.32:
+						hero.cast_summoner_skill(h.global_position)
+						break
+			"smite":
+				var near_mobs: Array = arena.get_units_in_radius(hero.global_position, 6.0, hero.team, true, false)
+				for m in near_mobs:
+					if m.unit_type == "monster" and m.hp < 1200.0:
+						hero.cast_summoner_skill(m.global_position)
+						break
+
+	# 撤退判定
+	var danger_tower := _is_under_enemy_tower_aggro()
+	if danger_tower:
+		_retreating = true
+	elif hero.hp < hero.max_hp * 0.25:
+		_retreating = true
+	elif _retreating and hero.hp > hero.max_hp * 0.72:
+		_retreating = false
+
+	# 回城判定
+	if _retreating and hero.hp < hero.max_hp * 0.28 and not hero.is_recalling:
+		var near_foes: Array = arena.get_units_in_radius(hero.global_position, 11.0, hero.team, true, false)
+		if near_foes.is_empty() and not arena.is_in_fountain(hero):
+			hero.start_recall()
+
+
+func _execute_movement_and_combat(dt: float) -> void:
+	if hero.is_recalling:
+		hero.walk_speed_norm = 0.0
+		return
+
+	if _retreating:
+		var fountain: Vector3 = arena.get_fountain_pos(hero.team)
+		var d := _flat_dist(hero.global_position, fountain)
+		if d > 3.5:
+			hero.move_in_dir(fountain - hero.global_position, dt)
+			if hero.summoner_id == "flash" and hero.summoner_cd <= 0.0 and hero.hp < hero.max_hp * 0.18:
+				hero.cast_summoner_skill(fountain)
+		else:
+			hero.walk_speed_norm = 0.0
+		return
+
+	# 寻找最近目标（优先低血量英雄、附近英雄、兵线、防御塔）
+	var target := _select_best_target()
+	_aggro_target = target
+
+	# 若是打野位且附近无敌军英雄/兵线，优先清野
+	if hero.assigned_lane == "JUNGLE" and target == null and arena.has_method("get_nearest_jungle_monster"):
+		var mob: UnitBase = arena.get_nearest_jungle_monster(hero.global_position, hero.team)
+		if mob != null and _flat_dist(hero.global_position, mob.global_position) < 28.0:
+			target = mob
+
+	if target != null:
+		var dist := _flat_dist(hero.global_position, target.global_position)
+		# 不要无兵线硬抗防御塔
+		if _would_enter_unsafe_tower(target.global_position):
+			var safe_pos := _get_lane_anchor_behind_wave()
+			hero.move_in_dir(safe_pos - hero.global_position, dt)
+			return
+
+		# 英雄技能连招
+		_try_hero_skills(target, dist)
+
+		# 马超优先拾取附近冷晖枪
+		if hero.hero_id == "machao" and not hero.machao_lunge_ready:
+			var spear: Projectile = arena.find_nearest_machao_spear(hero)
+			if spear != null and _flat_dist(hero.global_position, spear.global_position) < 7.5:
+				hero.move_in_dir(spear.global_position - hero.global_position, dt)
+				if dist <= hero.attack_range + 0.5:
+					hero.perform_basic_attack(target)
+				return
+
+		var desired_range := hero.attack_range + target.unit_radius * 0.45
+		if hero.hero_id == "zhugeliang":
+			desired_range = maxf(4.8, desired_range - 0.6)
+
+		if dist > desired_range:
+			hero.move_in_dir(target.global_position - hero.global_position, dt)
+		else:
+			# 普攻与走A微操
+			hero.perform_basic_attack(target)
+			if hero.hero_id == "guanyu":
+				# 关羽不断环绕走位保持冲锋能量
+				var tangent := Vector3(-(target.global_position.z - hero.global_position.z), 0.0, target.global_position.x - hero.global_position.x).normalized() * _strafe_sign
+				hero.move_in_dir(tangent, dt)
+			elif hero.hero_id == "zhugeliang" and dist < 3.6:
+				hero.move_in_dir(hero.global_position - target.global_position, dt)
+			else:
+				hero.walk_speed_norm = 0.0
+	else:
+		# 沿兵线推进
+		var advance_pos := _get_lane_advance_point()
+		if _would_enter_unsafe_tower(advance_pos):
+			advance_pos = _get_lane_anchor_behind_wave()
+		var d := _flat_dist(hero.global_position, advance_pos)
+		if d > 1.8:
+			hero.move_in_dir(advance_pos - hero.global_position, dt)
+		else:
+			hero.walk_speed_norm = 0.0
+
+
+func _try_hero_skills(target: UnitBase, dist: float) -> void:
+	if target.is_structure():
+		if hero.hero_id == "liubei" and dist <= 6.0 and hero.can_cast_skill(0):
+			hero.cast_skill(0, target.global_position)
+		return
+
+	match hero.hero_id:
+		"liubei":
+			if target.is_hero() and hero.hp < hero.max_hp * 0.72 and hero.can_cast_skill(2):
+				hero.cast_skill(2, target.global_position)
+			if dist <= 6.2 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+			if target.is_hero() and dist <= 6.4 and hero.can_cast_skill(1):
+				hero.cast_skill(1, target.global_position)
+		"guanyu":
+			if target.is_hero() and hero.guanyu_is_charged and dist <= 8.5 and hero.can_cast_skill(2):
+				hero.cast_skill(2, target.global_position)
+			elif hero.guanyu_is_charged and dist <= 7.2 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+			elif not hero.guanyu_is_charged and dist <= 4.0 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+			if target.is_hero() and (hero.is_stunned() or (hero.guanyu_is_charged and dist <= 5.8)) and hero.can_cast_skill(1):
+				hero.cast_skill(1, target.global_position)
+		"machao":
+			if dist <= 10.0 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+			if dist <= 9.0 and hero.can_cast_skill(1):
+				hero.cast_skill(1, target.global_position)
+			if target.is_hero() and dist <= 11.0 and hero.can_cast_skill(2):
+				if hero.machao_ult_timer > 0.0 or arena.find_nearest_machao_spear(hero) != null:
+					hero.cast_skill(2, target.global_position)
+		"zhangfei":
+			if target.is_hero() and dist <= 9.0 and hero.can_cast_skill(2):
+				hero.cast_skill(2, target.global_position)
+			if dist <= 4.1 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+			if target.is_hero() and dist <= 7.0 and hero.can_cast_skill(1):
+				hero.cast_skill(1, target.global_position)
+		"zhugeliang":
+			if target.is_hero() and target.hp < target.max_hp * 0.48 and dist <= 12.0 and hero.can_cast_skill(2):
+				hero.cast_skill(2, target.global_position)
+			if dist <= 9.0 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+			if target.is_hero() and dist <= 6.2 and hero.zhuge_e_charges >= 2 and hero.can_cast_skill(1):
+				var kite := hero.global_position + (hero.global_position - target.global_position).normalized() * 4.5 if dist < 4.0 else target.global_position
+				hero.cast_skill(1, kite)
+
+
+func _select_best_target() -> UnitBase:
+	var candidates: Array = arena.get_units_in_radius(hero.global_position, 13.5, hero.team, true, false)
+	var best_hero: UnitBase = null
+	var best_hero_score := -9999.0
+	var best_other: UnitBase = null
+	var best_other_d := 99999.0
+
+	for u_raw in candidates:
+		var u := u_raw as UnitBase
+		if u == null or not u.is_visible_to(hero.team):
+			continue
+		var d: float = _flat_dist(hero.global_position, u.global_position)
+		if u.is_hero():
+			var hp_pct: float = u.hp / maxf(1.0, u.max_hp)
+			var score: float = (1.0 - hp_pct) * 100.0 + (14.0 - d) * 4.0
+			if score > best_hero_score:
+				best_hero_score = score
+				best_hero = u
+		else:
+			var weight: float = d
+			if u.is_structure():
+				weight += 2.5
+			if weight < best_other_d:
+				best_other_d = weight
+				best_other = u
+
+	if best_hero != null:
+		return best_hero
+	return best_other
+
+
+func _is_under_enemy_tower_aggro() -> bool:
+	var towers: Array = arena.get_enemy_towers(hero.team)
+	for t in towers:
+		if t.alive and t.current_target == hero:
+			return true
+	return false
+
+
+func _would_enter_unsafe_tower(pos: Vector3) -> bool:
+	var towers: Array = arena.get_enemy_towers(hero.team)
+	for t in towers:
+		if not t.alive:
+			continue
+		var d := _flat_dist(pos, t.global_position)
+		if d <= t.attack_range + 0.8:
+			# 检查塔下是否有我方小兵
+			if not arena.has_friendly_minions_in_radius(hero.team, t.global_position, t.attack_range):
+				return true
+	return false
+
+
+func _get_lane_advance_point() -> Vector3:
+	if _waypoints.is_empty():
+		return Vector3.ZERO
+	# 找到沿路最靠前的安全点（不超过最前小兵或己方安全线）
+	var best_idx := 0
+	var best_d := 99999.0
+	for i in _waypoints.size():
+		var d := _flat_dist(hero.global_position, _waypoints[i])
+		if d < best_d:
+			best_d = d
+			best_idx = i
+	var next_idx := mini(_waypoints.size() - 1, best_idx + 1)
+	return _waypoints[next_idx]
+
+
+func _get_lane_anchor_behind_wave() -> Vector3:
+	if _waypoints.is_empty():
+		return arena.get_fountain_pos(hero.team)
+	var best_idx := 0
+	var best_d := 99999.0
+	for i in _waypoints.size():
+		var d := _flat_dist(hero.global_position, _waypoints[i])
+		if d < best_d:
+			best_d = d
+			best_idx = i
+	var prev_idx := maxi(0, best_idx - 1)
+	return _waypoints[prev_idx]
+
+
+func _flat_dist(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
