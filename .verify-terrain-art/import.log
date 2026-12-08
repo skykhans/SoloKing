@@ -13,34 +13,35 @@ ERROR: Could not create ObjectDB Snapshots directory: user://
 [  83% ] first_scan_filesystem | 正在启动文件扫描……
 [ DONE ] first_scan_filesystem
 
-[   0% ] update_scripts_classes | Started 正在注册全局类…… (27 steps)
+[   0% ] update_scripts_classes | Started 正在注册全局类…… (28 steps)
 [   0% ] update_scripts_classes | ArtMaterials
 [   3% ] update_scripts_classes | 
-[   7% ] update_scripts_classes | 
+[   6% ] update_scripts_classes | 
 [  10% ] update_scripts_classes | HeroData
-[  14% ] update_scripts_classes | ItemData
+[  13% ] update_scripts_classes | ItemData
 [  17% ] update_scripts_classes | SummonerSkillData
-[  21% ] update_scripts_classes | HeroAI
-[  25% ] update_scripts_classes | HeroMeshFactory
-[  28% ] update_scripts_classes | HeroUnit
-[  32% ] update_scripts_classes | JungleMonster
-[  35% ] update_scripts_classes | MinionUnit
-[  39% ] update_scripts_classes | TowerUnit
-[  42% ] update_scripts_classes | UnitBase
-[  46% ] update_scripts_classes | MapBuilder
-[  50% ] update_scripts_classes | MapConfig
-[  53% ] update_scripts_classes | NavGrid
-[  57% ] update_scripts_classes | 
-[  60% ] update_scripts_classes | 
-[  64% ] update_scripts_classes | BattleHUD
-[  67% ] update_scripts_classes | HeroPortraitBadge
-[  71% ] update_scripts_classes | 
-[  75% ] update_scripts_classes | MinimapWidget
-[  78% ] update_scripts_classes | SkillWheelButton
+[  20% ] update_scripts_classes | HeroAI
+[  24% ] update_scripts_classes | HeroMeshFactory
+[  27% ] update_scripts_classes | HeroUnit
+[  31% ] update_scripts_classes | JungleMonster
+[  34% ] update_scripts_classes | MinionUnit
+[  37% ] update_scripts_classes | TowerUnit
+[  41% ] update_scripts_classes | UnitBase
+[  44% ] update_scripts_classes | MapBuilder
+[  48% ] update_scripts_classes | MapConfig
+[  51% ] update_scripts_classes | NavGrid
+[  55% ] update_scripts_classes | 
+[  58% ] update_scripts_classes | 
+[  62% ] update_scripts_classes | BattleHUD
+[  65% ] update_scripts_classes | HeroPortraitBadge
+[  68% ] update_scripts_classes | 
+[  72% ] update_scripts_classes | MinimapWidget
+[  75% ] update_scripts_classes | 
+[  79% ] update_scripts_classes | SkillWheelButton
 [  82% ] update_scripts_classes | Projectile
-[  85% ] update_scripts_classes | SkillIndicator
+[  86% ] update_scripts_classes | SkillIndicator
 [  89% ] update_scripts_classes | SkillVFX
-[  92% ] update_scripts_classes | 
+[  93% ] update_scripts_classes | 
 [ DONE ] update_scripts_classes
 
 [   0% ] reimport | Started 正在导入或重新导入资产 (1 steps)

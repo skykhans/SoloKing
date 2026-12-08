@@ -1,0 +1,223 @@
+class_name MinimapWidget
+extends Control
+
+signal minimap_pan(world_pos: Vector3)
+
+const INK := Color("14231f")
+const BRONZE := Color("9d8561")
+const BLUE := Color("87d5e9")
+const RED := Color("f08f80")
+const IVORY := Color("f1e4c4")
+
+var arena: Node3D = null
+var _dragging: bool = false
+var _redraw_timer: float = 0.0
+var _pings: Array[Dictionary] = []
+var _portraits: Dictionary = {}
+
+
+func add_ping(world_pos: Vector3, col: Color) -> void:
+	_pings.append({"pos": world_pos, "color": col, "age": 0.0, "dur": 2.4})
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(180, 180)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_dragging = mb.pressed
+			if _dragging:
+				_emit_pan(mb.position)
+			accept_event()
+	elif event is InputEventMouseMotion and _dragging:
+		_emit_pan((event as InputEventMouseMotion).position)
+		accept_event()
+
+
+func _emit_pan(local_pos: Vector2) -> void:
+	if arena == null or not arena.has_method("get_map_bounds"):
+		return
+	var bounds: Rect2 = arena.get_map_bounds()
+	var u := clampf(local_pos.x / maxf(1.0, size.x), 0.0, 1.0)
+	var v := clampf(local_pos.y / maxf(1.0, size.y), 0.0, 1.0)
+	var wx := bounds.position.x + u * bounds.size.x
+	var wz := bounds.position.y + v * bounds.size.y
+	minimap_pan.emit(Vector3(wx, 0.0, wz))
+
+
+func _world_to_map(pos: Vector3, bounds: Rect2) -> Vector2:
+	var u := (pos.x - bounds.position.x) / maxf(1.0, bounds.size.x)
+	var v := (pos.z - bounds.position.y) / maxf(1.0, bounds.size.y)
+	return Vector2(clampf(u, 0.0, 1.0) * size.x, clampf(v, 0.0, 1.0) * size.y)
+
+
+func _process(dt: float) -> void:
+	for i in range(_pings.size() - 1, -1, -1):
+		_pings[i]["age"] += dt
+		if _pings[i]["age"] >= _pings[i]["dur"]:
+			_pings.remove_at(i)
+	_redraw_timer -= dt
+	if _redraw_timer <= 0.0:
+		_redraw_timer = 0.05
+		queue_redraw()
+
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), INK)
+	if arena == null or not arena.has_method("get_map_bounds"):
+		return
+	var bounds: Rect2 = arena.get_map_bounds()
+	_draw_terrain(bounds, arena.map_config)
+
+	var font := GameState.get_ui_font()
+	for monster: JungleMonster in arena.get_jungle_monsters():
+		_draw_camp(monster, _world_to_map(monster.global_position, bounds), font)
+
+	for tower: TowerUnit in arena.get_all_towers():
+		if tower.alive:
+			_draw_structure(_world_to_map(tower.global_position, bounds), tower)
+
+	for minion: MinionUnit in arena.get_all_minions():
+		if minion.alive and minion.is_visible_to(GameState.TEAM_BLUE):
+			var color := BLUE if minion.team == GameState.TEAM_BLUE else RED
+			draw_circle(_world_to_map(minion.global_position, bounds), 1.6, Color(color, 0.86), true, -1.0, true)
+
+	var camera_point := _world_to_map(arena.get_camera_focus_world(), bounds)
+	draw_rect(Rect2(camera_point - Vector2(14, 10), Vector2(28, 20)), Color(IVORY, 0.45), false, 1.0)
+
+	var player: HeroUnit = arena.get_player_hero()
+	for hero: HeroUnit in arena.get_all_heroes():
+		if hero != player and hero.alive and hero.is_visible_to(GameState.TEAM_BLUE):
+			_draw_hero(_world_to_map(hero.global_position, bounds), hero)
+	if player.alive:
+		_draw_hero(_world_to_map(player.global_position, bounds), player)
+
+	for pg in _pings:
+		var pp := _world_to_map(pg["pos"], bounds)
+		var progress: float = float(pg["age"]) / float(pg["dur"])
+		var radius: float = 5.0 + fmod(progress * 2.5, 1.0) * 16.0
+		var color: Color = pg["color"]
+		color.a = 1.0 - progress
+		draw_arc(pp, radius, 0.0, TAU, 28, color, 1.6, true)
+		draw_circle(pp, 2.0, color, true, -1.0, true)
+
+	draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2.ONE), BRONZE, false, 1.0)
+	draw_rect(Rect2(Vector2(3.5, 3.5), size - Vector2.ONE * 7.0), Color(BRONZE, 0.30), false, 1.0)
+	for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]:
+		var inset: Vector2 = Vector2.ONE - corner * 2.0
+		var point: Vector2 = corner * size + inset * 0.5
+		draw_line(point, point + Vector2(inset.x * 9.0, 0.0), IVORY, 1.0)
+		draw_line(point, point + Vector2(0.0, inset.y * 9.0), IVORY, 1.0)
+
+
+func _draw_terrain(bounds: Rect2, config: Dictionary) -> void:
+	var scale_axes := size / bounds.size
+	var duel: bool = config["mode"] == "1v1"
+	var river_width := (8.0 if duel else 9.6) * scale_axes.x
+	_draw_river_band(duel, river_width, Color("385852"))
+	_draw_river_band(duel, river_width - 3.0, Color("2b4947"))
+	_draw_river_band(duel, 1.0, Color("426762"))
+
+	for obstacle: Dictionary in config["obstacles"]:
+		var center := _world_to_map(obstacle["pos"], bounds)
+		var half_size: Vector2 = obstacle["half"] * scale_axes
+		_draw_landform(Rect2(center - half_size, half_size * 2.0), Color("283831"), Color("374c41"))
+	for bush: Dictionary in config["bushes"]:
+		var center := _world_to_map(bush["pos"], bounds)
+		var bush_size: Vector2 = bush["size"] * scale_axes
+		_draw_landform(Rect2(center - bush_size * 0.5, bush_size), Color("3a5445"), Color("56725d"))
+
+	var blue_base := _world_to_map(config["blue_crystal"], bounds)
+	var red_base := _world_to_map(config["red_crystal"], bounds)
+	for lane in config["lanes"].values():
+		var points := PackedVector2Array([blue_base])
+		for point: Vector3 in lane:
+			points.append(_world_to_map(point, bounds))
+		points.append(red_base)
+		draw_polyline(points, Color("3e3f33"), 10.0 if duel else 6.0, true)
+		draw_polyline(points, Color("77705a"), 6.0 if duel else 3.0, true)
+
+
+func _draw_river_band(duel: bool, width: float, color: Color) -> void:
+	if duel:
+		draw_rect(Rect2((size.x - width) * 0.5, 0.0, width, size.y), color)
+		return
+	var edge := Vector2(width * 0.5 * size.length() / size.y, width * 0.5 * size.length() / size.x)
+	draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(edge.x, 0.0),
+		Vector2(size.x, size.y - edge.y), size, Vector2(size.x - edge.x, size.y), Vector2(0.0, edge.y)]), color)
+
+
+func _draw_landform(rect: Rect2, fill: Color, edge: Color) -> void:
+	var corner := minf(2.5, minf(rect.size.x, rect.size.y) * 0.32)
+	var p := rect.position
+	var e := rect.end
+	var outline := PackedVector2Array([
+		Vector2(p.x + corner, p.y), Vector2(e.x - corner, p.y),
+		Vector2(e.x, p.y + corner), Vector2(e.x, e.y - corner),
+		Vector2(e.x - corner, e.y), Vector2(p.x + corner, e.y),
+		Vector2(p.x, e.y - corner), Vector2(p.x, p.y + corner),
+	])
+	draw_colored_polygon(outline, fill)
+	draw_polyline(PackedVector2Array([outline[7], outline[0], outline[1], outline[2]]), edge, 1.0, true)
+
+
+func _draw_camp(monster: JungleMonster, point: Vector2, font: Font) -> void:
+	if not monster.is_boss():
+		if monster.alive:
+			var color := Color("bbc098")
+			match monster.kind:
+				"blue_buff":
+					color = BLUE
+				"red_buff":
+					color = RED
+				"river_spirit":
+					color = Color("83cfaf")
+			draw_circle(point, 3.0, INK, true, -1.0, true)
+			draw_circle(point, 1.9, color, true, -1.0, true)
+		return
+
+	if not monster.alive and monster.respawn_timer <= 0.0:
+		return
+	var overlord := monster.kind == "boss_overlord"
+	var rim := Color("c0a2d4") if overlord else Color("d8b36f")
+	var label := ("主" if overlord else "暴") if monster.alive else str(ceili(monster.respawn_timer))
+	var radius := 7.2 if monster.alive else 8.0
+	draw_circle(point, radius, INK, true, -1.0, true)
+	draw_arc(point, radius, 0.0, TAU, 20, rim, 1.0, true)
+	var offset := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x * 0.5
+	draw_string(font, point + Vector2(-offset, 3.5), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, IVORY)
+
+
+func _draw_structure(point: Vector2, tower: TowerUnit) -> void:
+	var color := BLUE if tower.team == GameState.TEAM_BLUE else RED
+	var radius := 6.5 if tower.tier == 3 else (4.6 if tower.tier == 2 else 3.7)
+	var points := PackedVector2Array()
+	if tower.tier == 3:
+		points = PackedVector2Array([point + Vector2.UP * radius, point + Vector2.RIGHT * radius,
+			point + Vector2.DOWN * radius, point + Vector2.LEFT * radius])
+	else:
+		points = PackedVector2Array([point + Vector2(0, -radius), point + Vector2(radius, -1),
+			point + Vector2(radius * 0.70, radius * 0.80), point + Vector2(-radius * 0.70, radius * 0.80),
+			point + Vector2(-radius, -1)])
+	draw_colored_polygon(points, color.darkened(0.52))
+	points.append(points[0])
+	draw_polyline(points, color, 1.35, true)
+	draw_circle(point, 1.5 if tower.tier == 3 else 0.9, color, true, -1.0, true)
+
+
+func _draw_hero(point: Vector2, hero: HeroUnit) -> void:
+	if not _portraits.has(hero.hero_id):
+		_portraits[hero.hero_id] = HeroPortraitBadge.artwork(hero.hero_id)
+	var portrait: AtlasTexture = _portraits[hero.hero_id]
+	var side := 14.0 if hero.is_player else 11.0
+	var rect := Rect2(point - Vector2.ONE * side * 0.5, Vector2.ONE * side)
+	var rim := IVORY if hero.is_player else (BLUE if hero.team == GameState.TEAM_BLUE else RED)
+	draw_rect(rect.grow(2.0), INK)
+	draw_texture_rect_region(portrait.atlas, rect, HeroPortraitBadge.headshot_rect(portrait), Color.WHITE, false, true)
+	draw_rect(rect.grow(0.5), rim, false, 1.3)
+	if hero.is_player:
+		draw_colored_polygon(PackedVector2Array([point + Vector2(-4, -11), point + Vector2(4, -11), point + Vector2(0, -7)]), rim)

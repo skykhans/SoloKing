@@ -26,6 +26,13 @@ static func artwork(id: String) -> AtlasTexture:
 	return portrait
 
 
+static func headshot_rect(portrait: AtlasTexture) -> Rect2:
+	var crop := portrait.region
+	crop.position.y = 121.0 if portrait.atlas == PORTRAITS else 89.0
+	crop.size.y = crop.size.x
+	return crop
+
+
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -40,10 +47,7 @@ func _draw() -> void:
 	var side := minf(size.x, size.y)
 	var rect := Rect2((size - Vector2.ONE * side) * 0.5, Vector2.ONE * side).grow(-1.0)
 	var portrait := artwork(hero_id)
-	var crop := portrait.region
-	crop.position.y = 121.0 if portrait.atlas == PORTRAITS else 89.0
-	crop.size.y = crop.size.x
-	draw_texture_rect_region(portrait.atlas, rect, crop, Color.WHITE, false, true)
+	draw_texture_rect_region(portrait.atlas, rect, headshot_rect(portrait), Color.WHITE, false, true)
 	if show_border:
 		var rim := Color("bda373") if team == GameState.TEAM_BLUE else Color("d96b60")
 		draw_rect(rect, rim, false, 1.0)

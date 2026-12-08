@@ -56,6 +56,8 @@ var knockback_timer: float = 0.0
 var burn_timer: float = 0.0
 var burn_dps: float = 0.0
 var burn_source: Node3D = null
+var _burn_tick_accum: float = 0.0
+var _last_effective_damage: float = 0.0
 
 var blue_buff_timer: float = 0.0
 var red_buff_timer: float = 0.0
@@ -168,9 +170,16 @@ func _process_status(dt: float) -> void:
 
 	if burn_timer > 0.0:
 		burn_timer -= dt
-		if int((burn_timer + dt) * 2.0) != int(burn_timer * 2.0):
+		_burn_tick_accum += dt
+		if _burn_tick_accum >= 0.5:
+			_burn_tick_accum -= 0.5
 			var src: Node3D = burn_source if is_instance_valid(burn_source) else null
 			take_damage(src, burn_dps * 0.5, "magic", false, "burn")
+		if burn_timer <= 0.0:
+			burn_timer = 0.0
+			_burn_tick_accum = 0.0
+	else:
+		_burn_tick_accum = 0.0
 
 	if knockback_timer > 0.0:
 		knockback_timer -= dt
@@ -319,9 +328,10 @@ func apply_slow(pct: float, duration: float) -> void:
 func apply_knockback(dir: Vector3, speed: float, duration: float) -> void:
 	if not alive or is_structure() or is_cc_immune():
 		return
-	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
-	if flat.length_squared() < 0.01:
-		flat = Vector3(0.0, 0.0, -1.0)
+	var raw_flat := Vector3(dir.x, 0.0, dir.z)
+	if raw_flat.length_squared() < 0.0001:
+		raw_flat = Vector3(0.0, 0.0, -1.0)
+	var flat := raw_flat.normalized()
 	knockback_vel = flat * speed
 	knockback_timer = duration
 
@@ -385,6 +395,7 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 		(source as UnitBase).revealed_timer = maxf((source as UnitBase).revealed_timer, 2.2)
 
 	# 护盾先吸收
+	var hp_before := hp
 	var absorbed := 0.0
 	if shield > 0.0:
 		absorbed = minf(shield, final_dmg)
@@ -394,16 +405,19 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 			shield = 0.0
 			shield_timer = 0.0
 
+	var effective_hp_dmg := clampf(final_dmg, 0.0, maxf(0.0, hp_before))
+	_last_effective_damage = effective_hp_dmg + absorbed
 	hp -= final_dmg
 	damaged.emit(source, final_dmg + absorbed, dmg_type, is_crit)
 
 	# 吸血与防具被动反制
 	if source != null and is_instance_valid(source) and source is UnitBase:
 		var src_u := source as UnitBase
+		var vamp_base := effective_hp_dmg + absorbed
 		if dmg_type == "physical" and src_u.life_steal > 0.0 and tag != "thorns":
-			src_u.heal(final_dmg * src_u.life_steal, false)
+			src_u.heal(vamp_base * src_u.life_steal, false)
 		elif dmg_type == "magic" and src_u.spell_vamp > 0.0 and tag != "burn":
-			src_u.heal(final_dmg * src_u.spell_vamp, false)
+			src_u.heal(vamp_base * src_u.spell_vamp, false)
 
 		if has_method("on_hit_item_reactions"):
 			call("on_hit_item_reactions", src_u, final_dmg + absorbed, dmg_type, tag)
@@ -423,7 +437,7 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 		if is_crit:
 			col = Color("ffdf80")
 		var label_str := ("暴击 " if is_crit else "") + "-%d" % int(round(final_dmg + absorbed))
-		arena.spawn_floating_text(global_position + Vector3(randf_range(-0.4, 0.4), 2.1, 0), label_str, col, 1.42 if is_crit else 1.0)
+		arena.spawn_floating_text(global_position + Vector3(randf_range(-0.4, 0.4), 1.72, 0), label_str, col, 1.42 if is_crit else 1.0)
 
 	if hp <= 0.0:
 		hp = 0.0

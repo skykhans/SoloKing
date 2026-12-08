@@ -103,7 +103,7 @@ func notify_hero_aggro(offender: UnitBase) -> void:
 	if not alive or offender == null or not offender.alive or offender.team == team:
 		return
 	var d := _flat_dist(offender.global_position)
-	if d <= attack_range + 1.0:
+	if d <= attack_range + offender.unit_radius * 0.5:
 		_aggro_offender = offender
 		_aggro_timer = 2.0
 		if current_target != offender:
@@ -118,7 +118,7 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 
 
 func _process(dt: float) -> void:
-	if not alive:
+	if not alive or (arena != null and arena.get("match_ended") == true):
 		return
 	_process_status(dt)
 
@@ -185,11 +185,11 @@ func _update_protection_and_target() -> void:
 			break
 	has_minion_protection = not has_minion
 
-	if _aggro_offender != null and is_instance_valid(_aggro_offender) and _aggro_offender.alive and _flat_dist(_aggro_offender.global_position) <= attack_range:
+	if _aggro_offender != null and is_instance_valid(_aggro_offender) and _aggro_offender.alive and _flat_dist(_aggro_offender.global_position) <= attack_range + _aggro_offender.unit_radius * 0.5:
 		current_target = _aggro_offender
 		return
 
-	if current_target != null and is_instance_valid(current_target) and current_target.alive and _flat_dist(current_target.global_position) <= attack_range:
+	if current_target != null and is_instance_valid(current_target) and current_target.alive and _flat_dist(current_target.global_position) <= attack_range + current_target.unit_radius * 0.5:
 		return
 
 	current_target = null
@@ -248,7 +248,10 @@ func _fire_tower_shot(target: UnitBase) -> void:
 	arena.add_child(proj)
 	proj.setup_targeted(arena, self, target, dmg, "physical", 22.0, col, 0.38, false, "tower")
 	proj.global_position = muzzle_pos
-	AudioSynth.play("tower_shot", -11.0, 0.05, 0.25)
+	if arena and arena.has_method("play_battle_sfx"):
+		arena.call("play_battle_sfx", "tower_shot", global_position, -11.0, 0.05, 0.25)
+	else:
+		AudioSynth.play("tower_shot", -11.0, 0.05, 0.25)
 
 
 func _flat_dist(p: Vector3) -> float:

@@ -1,6 +1,9 @@
 class_name Projectile
 extends Node3D
 
+static var _orb_mesh: SphereMesh = null
+static var _bolt_mesh: BoxMesh = null
+
 var arena: Node3D = null
 var owner_unit: UnitBase = null
 var team: int = GameState.TEAM_BLUE
@@ -20,6 +23,8 @@ var pierce: bool = false
 var slow_pct: float = 0.0
 var slow_dur: float = 0.0
 var stun_dur: float = 0.0
+var burn_dps: float = 0.0
+var burn_dur: float = 0.0
 var interceptable_hero: bool = false
 var plant_spear_on_end: bool = false
 var delay_timer: float = 0.0
@@ -52,9 +57,11 @@ func setup_linear(p_arena: Node3D, p_owner: UnitBase, p_start: Vector3, p_dir: V
 	owner_unit = p_owner
 	team = p_owner.team if p_owner else GameState.TEAM_BLUE
 	kind = "linear"
-	dir = Vector3(p_dir.x, 0.0, p_dir.z).normalized()
-	if dir.length_squared() < 0.01:
+	var flat_dir := Vector3(p_dir.x, 0.0, p_dir.z)
+	if flat_dir.length_squared() < 0.0001:
 		dir = Vector3(0, 0, -1)
+	else:
+		dir = flat_dir.normalized()
 	max_dist = p_dist
 	speed = p_speed
 	hit_radius = p_radius
@@ -91,6 +98,7 @@ func setup_spear_plant(p_arena: Node3D, p_owner: UnitBase, pos: Vector3) -> void
 	t.inner_radius = 0.72
 	t.outer_radius = 0.84
 	ring.mesh = t
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ring.material_override = HeroMeshFactory.make_mat(Color(0.45, 0.95, 1.0, 0.7), 0.2, 0.0, 1.4, 0.7)
 	ring.position.y = 0.08
 	add_child(ring)
@@ -114,6 +122,7 @@ func setup_delayed_aoe(p_arena: Node3D, p_owner: UnitBase, pos: Vector3, delay: 
 	cm.bottom_radius = radius
 	cm.height = 0.08
 	disc.mesh = cm
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	disc.material_override = HeroMeshFactory.make_mat(col, 0.2, 0.0, 1.4, 0.36)
 	disc.position.y = 0.08
 	add_child(disc)
@@ -121,21 +130,29 @@ func setup_delayed_aoe(p_arena: Node3D, p_owner: UnitBase, pos: Vector3, delay: 
 
 
 func _build_orb_visual(col: Color, radius: float) -> void:
+	if _orb_mesh == null:
+		_orb_mesh = SphereMesh.new()
+		_orb_mesh.radius = 1.0
+		_orb_mesh.height = 2.0
+		_orb_mesh.radial_segments = 12
+		_orb_mesh.rings = 6
 	var mi := MeshInstance3D.new()
-	var s := SphereMesh.new()
-	s.radius = radius
-	s.height = radius * 2.0
-	mi.mesh = s
+	mi.mesh = _orb_mesh
+	mi.scale = Vector3.ONE * radius
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.material_override = HeroMeshFactory.make_mat(col, 0.15, 0.2, 2.0)
 	add_child(mi)
 	_visual = mi
 
 
 func _build_bolt_visual(col: Color, box_size: Vector3) -> void:
+	if _bolt_mesh == null:
+		_bolt_mesh = BoxMesh.new()
+		_bolt_mesh.size = Vector3.ONE
 	var mi := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = box_size
-	mi.mesh = b
+	mi.mesh = _bolt_mesh
+	mi.scale = box_size
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.material_override = HeroMeshFactory.make_mat(col, 0.15, 0.3, 1.9)
 	mi.rotation.y = atan2(-dir.x, -dir.z)
 	add_child(mi)
@@ -143,8 +160,9 @@ func _build_bolt_visual(col: Color, box_size: Vector3) -> void:
 
 
 func _process(dt: float) -> void:
-	if arena == null:
-		queue_free()
+	if arena == null or arena.get("match_ended") == true:
+		if arena == null:
+			queue_free()
 		return
 
 	match kind:
@@ -241,18 +259,18 @@ func _process_recall(dt: float) -> void:
 	var diff := Vector3(owner_unit.global_position.x - global_position.x, 0.0, owner_unit.global_position.z - global_position.z)
 	var dist := diff.length()
 	var step := speed * dt
-	if dist <= step + 1.2:
-		if owner_unit.has_method("on_machao_pickup_spear"):
-			owner_unit.call("on_machao_pickup_spear")
-		queue_free()
-		return
-	var d := diff / dist
-	global_position += d * step
+	var arrived := dist <= step + 1.2
+	if not arrived and dist > 0.001:
+		global_position += (diff / dist) * step
 	var enemies: Array = arena.get_units_in_radius(global_position, hit_radius, team, true, false)
 	for e in enemies:
 		if not hit_units.has(e):
 			hit_units[e] = true
 			_apply_hit(e)
+	if arrived:
+		if owner_unit.has_method("on_machao_pickup_spear"):
+			owner_unit.call("on_machao_pickup_spear")
+		queue_free()
 
 
 func _process_delayed_aoe(dt: float) -> void:
@@ -284,6 +302,10 @@ func _apply_hit(target: UnitBase) -> void:
 	target.take_damage(safe_owner, actual_dmg, dmg_type, is_crit, tag)
 	if slow_dur > 0.0 and target.alive:
 		target.apply_slow(slow_pct, slow_dur)
+	if burn_dur > 0.0 and target.alive and not target.is_structure():
+		target.burn_timer = maxf(target.burn_timer, burn_dur)
+		target.burn_dps = maxf(target.burn_dps, burn_dps)
+		target.burn_source = safe_owner
 	if stun_dur > 0.0 and target.alive:
 		target.apply_stun(stun_dur)
 

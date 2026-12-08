@@ -79,7 +79,7 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_kind: String, p_wps: 
 
 
 func _process(dt: float) -> void:
-	if not alive or arena == null:
+	if not alive or arena == null or arena.get("match_ended") == true:
 		return
 	_process_status(dt)
 	update_visual_anim(dt)
@@ -113,7 +113,7 @@ func _march_lane(dt: float) -> void:
 		return
 	var wp := waypoints[wp_index]
 	var diff := Vector3(wp.x - global_position.x, 0.0, wp.z - global_position.z)
-	if diff.length() <= 1.8 and wp_index < waypoints.size() - 1:
+	if diff.length() <= 2.8 and wp_index < waypoints.size() - 1:
 		wp_index += 1
 		wp = waypoints[wp_index]
 		diff = Vector3(wp.x - global_position.x, 0.0, wp.z - global_position.z)

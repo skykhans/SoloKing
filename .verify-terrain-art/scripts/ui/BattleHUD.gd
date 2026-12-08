@@ -538,9 +538,10 @@ func _build_bottom_right() -> void:
 	br.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(br)
 
-	# 王者荣耀经典扇形圆形技能轮盘布局
+	# 右下角扇形技能盘
 	_atk_btn = SkillWheelButton.new()
 	_atk_btn.is_primary = true
+	_atk_btn.glyph = "attack"
 	_atk_btn.position = Vector2(236, 152)
 	_atk_btn.size = Vector2(98, 98)
 	_atk_btn.set_visual_state("普攻", "[Space]", 0.0, 1.0, "", Color(0.95, 0.36, 0.24))
@@ -548,6 +549,7 @@ func _build_bottom_right() -> void:
 	br.add_child(_atk_btn)
 
 	_minion_btn = SkillWheelButton.new()
+	_minion_btn.glyph = "minion"
 	_minion_btn.position = Vector2(162, 196)
 	_minion_btn.size = Vector2(60, 60)
 	_minion_btn.set_visual_state("补刀", "[N]", 0.0, 1.0, "", Color(0.32, 0.80, 0.48))
@@ -555,6 +557,7 @@ func _build_bottom_right() -> void:
 	br.add_child(_minion_btn)
 
 	_tower_btn = SkillWheelButton.new()
+	_tower_btn.glyph = "tower"
 	_tower_btn.position = Vector2(268, 82)
 	_tower_btn.size = Vector2(60, 60)
 	_tower_btn.set_visual_state("推塔", "[M]", 0.0, 1.0, "", Color(0.96, 0.72, 0.24))
@@ -850,6 +853,7 @@ func _refresh_hero_static() -> void:
 	var accent: Color = _player.hero_def.get("color", Color(0.32, 0.72, 1.0))
 	for i in 3:
 		var sdef: Dictionary = _player.hero_def["skills"][i]
+		_skill_btns[i].glyph = "%s_%s" % [_player.hero_id, String(sdef["key"]).to_lower()]
 		_skill_btns[i].set_visual_state(sdef["short"], "[%s]" % sdef["key"], 0.0, 1.0, "", accent)
 
 	# 初始化顶部双阵营状态条（含头像徽章与阵亡倒计时）

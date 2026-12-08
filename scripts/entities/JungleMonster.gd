@@ -115,8 +115,19 @@ func respawn_now() -> void:
 	alive = true
 	hp = max_hp
 	shield = 0.0
+	shield_timer = 0.0
+	if _shield_bubble:
+		_shield_bubble.visible = false
 	stun_timer = 0.0
 	slow_timer = 0.0
+	slow_pct = 0.0
+	knockback_timer = 0.0
+	knockback_vel = Vector3.ZERO
+	burn_timer = 0.0
+	_burn_tick_accum = 0.0
+	revealed_timer = 0.0
+	attack_cooldown = 0.0
+	recent_hero_hits.clear()
 	current_target = null
 	resetting = false
 	global_position = home_pos
@@ -124,6 +135,8 @@ func respawn_now() -> void:
 
 
 func _process(dt: float) -> void:
+	if arena != null and arena.get("match_ended") == true:
+		return
 	if not alive:
 		respawn_timer -= dt
 		if respawn_timer <= 0.0:

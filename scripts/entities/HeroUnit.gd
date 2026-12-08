@@ -118,6 +118,7 @@ var _cannon_ring: Node3D = null
 var daqiao_speed_timer: float = 0.0
 var daqiao_aura_timer: float = 0.0
 var ally_as_buff_timer: float = 0.0
+var heal_speed_timer: float = 0.0
 var _daqiao_aura_tick: float = 0.0
 
 
@@ -213,6 +214,13 @@ func _build_zhuge_orbs() -> void:
 		mi.visible = false
 		visual_root.add_child(mi)
 		_zhuge_orb_meshes.append(mi)
+
+
+func _play_sfx(sfx_name: String, volume_db: float = -6.0, pitch_jitter: float = 0.06, min_interval: float = 0.05) -> void:
+	if arena and arena.has_method("play_battle_sfx"):
+		arena.call("play_battle_sfx", sfx_name, global_position, volume_db, pitch_jitter, min_interval)
+	else:
+		AudioSynth.play(sfx_name, volume_db, pitch_jitter, min_interval)
 
 
 func has_item_passive(passive_id: String) -> bool:
@@ -335,6 +343,8 @@ func recalc_stats() -> void:
 		if daqiao_speed_timer > 0.0:
 			move_speed *= 1.15
 
+	if heal_speed_timer > 0.0:
+		move_speed *= 1.30
 	if ally_as_buff_timer > 0.0:
 		attack_speed += 0.45
 
@@ -349,12 +359,12 @@ func recalc_stats() -> void:
 	stats_changed.emit()
 
 
-func gain_gold(amount: int) -> void:
+func gain_gold(amount: int, play_sfx: bool = true) -> void:
 	if amount <= 0:
 		return
 	gold += amount
 	total_gold_earned += amount
-	if is_player:
+	if is_player and play_sfx:
 		AudioSynth.play("coin", -12.0, 0.04, 0.12)
 	stats_changed.emit()
 
@@ -544,7 +554,9 @@ func get_skill_cost(slot: int) -> float:
 
 
 func can_cast_skill(slot: int) -> bool:
-	if not alive or is_stunned():
+	if not alive:
+		return false
+	if is_stunned() and not (hero_id == "guanyu" and slot == 1):
 		return false
 	if slot < 0 or slot > 2:
 		return false
@@ -557,7 +569,7 @@ func can_cast_skill(slot: int) -> bool:
 		return zhuge_e_charges > 0 and zhuge_e_lock <= 0.0 and mana >= get_skill_cost(slot)
 	# 马超R收枪阶段
 	if hero_id == "machao" and slot == 2 and machao_ult_timer > 0.0 and machao_recall_charges > 0:
-		return machao_recall_lock <= 0.0
+		return machao_recall_lock <= 0.0 and arena != null and arena.find_nearest_machao_spear(self) != null
 	if skill_cooldowns[slot] > 0.0:
 		return false
 	if hero_id == "zhangfei" and slot == 2:
@@ -568,6 +580,8 @@ func can_cast_skill(slot: int) -> bool:
 
 
 func _process(dt: float) -> void:
+	if arena != null and arena.get("match_ended") == true:
+		return
 	if not alive:
 		respawn_timer -= dt
 		if respawn_timer <= 0.0:
@@ -654,11 +668,9 @@ func _process_hero_timers(dt: float) -> void:
 	if witch_shield_cd > 0.0:
 		witch_shield_cd = maxf(0.0, witch_shield_cd - dt)
 
-	if daqiao_aura_timer > 0.0:
-		daqiao_aura_timer = maxf(0.0, daqiao_aura_timer - dt)
-	if ally_as_buff_timer > 0.0:
-		ally_as_buff_timer -= dt
-		if ally_as_buff_timer <= 0.0:
+	if heal_speed_timer > 0.0:
+		heal_speed_timer -= dt
+		if heal_speed_timer <= 0.0:
 			recalc_stats()
 
 	if frenzy_timer > 0.0:
@@ -771,15 +783,21 @@ func _process_hero_timers(dt: float) -> void:
 					zhuge_e_recharge = get_skill_cd_max(1) if zhuge_e_charges < 3 else 0.0
 			_update_zhuge_orbs(dt)
 			if zhuge_ult_channel > 0.0:
-				zhuge_ult_channel -= dt
-				if zhuge_ult_target != null and is_instance_valid(zhuge_ult_target) and zhuge_ult_target.alive:
+				if zhuge_ult_target == null or not is_instance_valid(zhuge_ult_target) or not zhuge_ult_target.alive:
+					zhuge_ult_channel = 0.0
+					_zhuge_beam_timer = 0.0
+					zhuge_ult_target = null
+					skill_cooldowns[2] *= 0.20
+					stats_changed.emit()
+				else:
+					zhuge_ult_channel -= dt
 					_zhuge_beam_timer += dt
 					if _zhuge_beam_timer >= 0.16:
 						_zhuge_beam_timer = fmod(_zhuge_beam_timer, 0.16)
 						SkillVFX.spawn_beam(arena, global_position + Vector3(0, 1.4, 0), zhuge_ult_target.global_position + Vector3(0, 1.2, 0), 0.14, Color(0.35, 0.85, 1.0), 0.16)
-				if zhuge_ult_channel <= 0.0:
-					_zhuge_beam_timer = 0.0
-					_launch_zhuge_spirit_bomb()
+					if zhuge_ult_channel <= 0.0:
+						_zhuge_beam_timer = 0.0
+						_launch_zhuge_spirit_bomb()
 		"huangzhong":
 			if huangzhong_passive_timer > 0.0:
 				huangzhong_passive_timer -= dt
@@ -873,7 +891,7 @@ func _update_zhuge_orbs(dt: float) -> void:
 			var proj := Projectile.new()
 			arena.add_child(proj)
 			proj.setup_targeted(arena, self, target, dmg, "magic", 18.5, Color(0.38, 0.88, 1.0), 0.24, false, "zhuge_orb")
-			AudioSynth.play("magic", -12.0, 0.08, 0.1)
+			_play_sfx("magic", -12.0, 0.08, 0.1)
 
 
 func _find_zhuge_orb_target() -> UnitBase:
@@ -916,7 +934,7 @@ func on_machao_pickup_spear() -> void:
 	machao_speed_timer = 2.5
 	attack_cooldown = 0.0
 	recalc_stats()
-	AudioSynth.play("spear", -9.0, 0.05, 0.06)
+	_play_sfx("spear", -9.0, 0.05, 0.06)
 
 
 func on_projectile_landed(target: UnitBase, tag: String, killed_target: bool) -> void:
@@ -979,14 +997,15 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 			recall_timer = 0.0
 
 	var dealt := super.take_damage(source, raw_amount, dmg_type, is_crit, tag)
+	var eff_dmg := _last_effective_damage
 
 	# 刘备大招伤害转化护盾（在原有护盾基础上叠加吸收量，上限为 150% 最大生命值）
 	if source != null and is_instance_valid(source) and source is HeroUnit:
 		var hu := source as HeroUnit
 		if is_hero():
-			hu.hero_damage_dealt += dealt
+			hu.hero_damage_dealt += eff_dmg
 		if hu.hero_id == "liubei" and hu.liubei_ult_timer > 0.0 and is_hero():
-			var gain := dealt * 0.50
+			var gain := eff_dmg * 0.50
 			var cap := hu.max_hp * 1.5
 			if hu.shield < cap:
 				hu.add_shield(minf(gain, cap - hu.shield), 4.5)
@@ -1028,8 +1047,8 @@ func perform_basic_attack(target: UnitBase) -> bool:
 				liubei_double_shot = false
 				liubei_double_shot_timer = 0.0
 				var t_ref := target
-				get_tree().create_timer(0.14).timeout.connect(func():
-					if is_instance_valid(self) and is_instance_valid(arena) and alive and is_instance_valid(t_ref) and t_ref.alive:
+				get_tree().create_timer(0.14, false).timeout.connect(func():
+					if is_instance_valid(self) and is_instance_valid(arena) and arena.get("match_ended") != true and alive and is_instance_valid(t_ref) and t_ref.alive:
 						_liubei_fire_pellets(t_ref, false, 1.0, 0.0)
 				)
 		"guanyu":
@@ -1037,7 +1056,8 @@ func perform_basic_attack(target: UnitBase) -> bool:
 				guanyu_charge = 0.0
 				guanyu_is_charged = false
 				recalc_stats()
-				var d := Vector3(target.global_position.x - global_position.x, 0.0, target.global_position.z - global_position.z).normalized()
+				var raw_d := Vector3(target.global_position.x - global_position.x, 0.0, target.global_position.z - global_position.z)
+				var d := raw_d.normalized() if raw_d.length_squared() > 0.0004 else -transform.basis.z
 				_start_dash(d, 18.0, 0.22, 0.0, 0.0, 0.0, 2.0)
 				var dmg := (ad * 1.15 * dmg_mult) + target.max_hp * 0.10 + bonus_phys
 				if target.is_structure():
@@ -1046,29 +1066,30 @@ func perform_basic_attack(target: UnitBase) -> bool:
 				if target.alive and not target.is_structure():
 					target.apply_knockback(d, 13.0, 0.32)
 				SkillVFX.spawn_slash_arc(arena, global_position, d, 4.0, 2.4, Color(0.25, 0.95, 0.55), 0.24)
-				AudioSynth.play("heavy_hit", -6.0)
+				_play_sfx("heavy_hit", -6.0)
 			else:
 				var dmg := ad * dmg_mult + bonus_phys
 				_apply_aa_extras(target, dmg, is_crit)
 				SkillVFX.spawn_slash_arc(arena, global_position, target.global_position - global_position, 2.8, 1.6, Color(0.25, 0.90, 0.50), 0.18)
-				AudioSynth.play("slash", -8.0)
+				_play_sfx("slash", -8.0)
 		"machao":
 			if machao_lunge_ready:
 				machao_lunge_ready = false
 				machao_lunge_timer = 0.0
 				recalc_stats()
-				var d := Vector3(target.global_position.x - global_position.x, 0.0, target.global_position.z - global_position.z).normalized()
-				var dist := Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
-				translate_planar(d * minf(dist + 1.2, 4.6))
+				var raw_d := Vector3(target.global_position.x - global_position.x, 0.0, target.global_position.z - global_position.z)
+				var dist := raw_d.length()
+				var d := raw_d / dist if dist > 0.01 else -transform.basis.z
+				translate_planar(d * minf(dist + 0.5, 4.4))
 				var lunge_dmg := (ad * 1.15 + get_effective_move_speed() * 38.0) * dmg_mult + bonus_phys
 				_apply_aa_extras(target, lunge_dmg, is_crit)
 				heal(120.0 + ad * 0.35)
 				SkillVFX.spawn_beam(arena, global_position - d * 3.5 + Vector3(0, 1.0, 0), global_position + Vector3(0, 1.0, 0), 0.28, Color(0.45, 0.95, 1.0), 0.25)
-				AudioSynth.play("spear", -6.0)
+				_play_sfx("spear", -6.0)
 			else:
 				_apply_aa_extras(target, ad * dmg_mult + bonus_phys, is_crit)
 				SkillVFX.spawn_slash_arc(arena, global_position, target.global_position - global_position, 2.8, 0.9, Color(0.65, 0.95, 1.0), 0.16)
-				AudioSynth.play("spear", -9.0)
+				_play_sfx("spear", -9.0)
 		"zhangfei":
 			var dmg := (ad * (1.25 if zhangfei_beast_timer > 0.0 else 1.0)) * dmg_mult + bonus_phys
 			_apply_aa_extras(target, dmg, is_crit)
@@ -1079,12 +1100,20 @@ func perform_basic_attack(target: UnitBase) -> bool:
 			if resource_type == "rage" and zhangfei_beast_timer <= 0.0:
 				mana = minf(100.0, mana + 7.0)
 			SkillVFX.spawn_slash_arc(arena, global_position, target.global_position - global_position, 2.8, 1.8, Color(0.95, 0.45, 0.20), 0.18)
-			AudioSynth.play("heavy_hit" if zhangfei_beast_timer > 0.0 else "slash", -8.0)
+			_play_sfx("heavy_hit" if zhangfei_beast_timer > 0.0 else "slash", -8.0)
 		"zhugeliang":
+			var zdmg := ad * dmg_mult + bonus_phys
+			if has_item_passive("doomsday") and not target.is_structure():
+				zdmg += minf(300.0, target.hp * 0.06)
 			var proj := Projectile.new()
 			arena.add_child(proj)
-			proj.setup_targeted(arena, self, target, ad * dmg_mult + bonus_phys, "magic" if used_spellblade else "physical", 20.0, Color(0.42, 0.84, 1.0), 0.22, is_crit, "aa")
-			AudioSynth.play("magic", -12.0)
+			proj.setup_targeted(arena, self, target, zdmg, "magic" if used_spellblade else "physical", 20.0, Color(0.42, 0.84, 1.0), 0.22, is_crit, "aa")
+			if red_buff_timer > 0.0 and not target.is_structure():
+				proj.slow_pct = 0.20
+				proj.slow_dur = 1.5
+				proj.burn_dps = 45.0 + float(level) * 8.0
+				proj.burn_dur = 2.0
+			_play_sfx("magic", -12.0)
 		"huangzhong":
 			huangzhong_passive_stacks = mini(5, huangzhong_passive_stacks + 1)
 			huangzhong_passive_timer = 4.0
@@ -1104,18 +1133,29 @@ func perform_basic_attack(target: UnitBase) -> bool:
 			if red_buff_timer > 0.0 and not target.is_structure():
 				proj.slow_pct = 0.20
 				proj.slow_dur = 1.5
-			AudioSynth.play("heavy_hit" if turret_on else "spear", -9.0)
+				proj.burn_dps = 45.0 + float(level) * 8.0
+				proj.burn_dur = 2.0
+			_play_sfx("heavy_hit" if turret_on else "spear", -9.0)
 		"daqiao":
+			var ddmg := ad * dmg_mult + bonus_phys
+			if has_item_passive("doomsday") and not target.is_structure():
+				ddmg += minf(300.0, target.hp * 0.06)
 			var proj := Projectile.new()
 			arena.add_child(proj)
-			proj.setup_targeted(arena, self, target, ad * dmg_mult + bonus_phys, "magic" if used_spellblade else "physical", 20.0, Color(0.28, 0.92, 0.90), 0.23, is_crit, "aa")
-			AudioSynth.play("magic", -12.0)
+			proj.setup_targeted(arena, self, target, ddmg, "magic" if used_spellblade else "physical", 20.0, Color(0.28, 0.92, 0.90), 0.23, is_crit, "aa")
+			if red_buff_timer > 0.0 and not target.is_structure():
+				proj.slow_pct = 0.20
+				proj.slow_dur = 1.5
+				proj.burn_dps = 45.0 + float(level) * 8.0
+				proj.burn_dur = 2.0
+			_play_sfx("magic", -12.0)
 
 	return true
 
 
 func _liubei_fire_pellets(target: UnitBase, is_crit: bool, dmg_mult: float, bonus_phys: float) -> void:
-	var dir := Vector3(target.global_position.x - global_position.x, 0.0, target.global_position.z - global_position.z).normalized()
+	var raw_d := Vector3(target.global_position.x - global_position.x, 0.0, target.global_position.z - global_position.z)
+	var dir := raw_d.normalized() if raw_d.length_squared() > 0.0004 else -transform.basis.z
 	var angles := [-0.26, -0.09, 0.09, 0.26]
 	for idx in angles.size():
 		var a: float = angles[idx]
@@ -1130,10 +1170,12 @@ func _liubei_fire_pellets(target: UnitBase, is_crit: bool, dmg_mult: float, bonu
 		if red_buff_timer > 0.0 and idx == 1:
 			proj.slow_pct = 0.20
 			proj.slow_dur = 1.5
+			proj.burn_dps = 45.0 + float(level) * 8.0
+			proj.burn_dur = 2.0
 	liubei_passive_stacks = mini(12, liubei_passive_stacks + 1)
 	liubei_passive_timer = 5.0
 	recalc_stats()
-	AudioSynth.play("slash", -8.0)
+	_play_sfx("slash", -8.0)
 
 
 func _apply_aa_extras(target: UnitBase, dmg: float, is_crit: bool) -> void:
@@ -1163,8 +1205,9 @@ func cast_skill(slot: int, target_pos: Vector3) -> bool:
 	dir = Vector3(dir.x, 0.0, dir.z).normalized()
 	face_dir(dir)
 
+	var is_machao_recall := (hero_id == "machao" and slot == 2 and machao_ult_timer > 0.0 and machao_recall_charges > 0)
 	var rank := maxi(1, skill_levels[slot])
-	var cost := get_skill_cost(slot)
+	var cost := 0.0 if is_machao_recall else get_skill_cost(slot)
 	if resource_type == "mana":
 		mana = maxf(0.0, mana - cost)
 
@@ -1172,7 +1215,7 @@ func cast_skill(slot: int, target_pos: Vector3) -> bool:
 		spellblade_ready = true
 		spellblade_cd = 2.0
 
-	if is_player and slot == 2 and arena and arena.has_method("add_camera_shake"):
+	if is_player and slot == 2 and not is_machao_recall and arena and arena.has_method("add_camera_shake"):
 		arena.call("add_camera_shake", 0.24, 0.22)
 
 	match hero_id:
@@ -1204,12 +1247,12 @@ func _cast_liubei(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 			liubei_speed_timer = 1.6
 			recalc_stats()
 			SkillVFX.spawn_ring(arena, global_position, 2.2, Color(1.0, 0.80, 0.25), 0.28)
-			AudioSynth.play("slash", -6.0)
+			_play_sfx("slash", -6.0)
 		1:
 			var dmg := 210.0 + 48.0 * float(rank - 1) + ad * 0.90
 			_start_dash(dir, 22.0, 0.28, dmg, 0.60, 12.0, 1.8, 1)
 			SkillVFX.spawn_slash_arc(arena, global_position, dir, 5.5, 1.8, Color(1.0, 0.78, 0.22), 0.28)
-			AudioSynth.play("heavy_hit", -6.0)
+			_play_sfx("heavy_hit", -6.0)
 		2:
 			cleanse_cc()
 			liubei_ult_timer = 6.0
@@ -1219,7 +1262,7 @@ func _cast_liubei(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 			recalc_stats()
 			SkillVFX.spawn_pillar(arena, global_position, 1.4, 4.5, Color(1.0, 0.86, 0.30), 0.45)
 			SkillVFX.spawn_ring(arena, global_position, 3.6, Color(1.0, 0.86, 0.30), 0.40)
-			AudioSynth.play("ult", -5.0)
+			_play_sfx("ult", -5.0)
 
 
 func _cast_guanyu(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> void:
@@ -1236,14 +1279,14 @@ func _cast_guanyu(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 				arena.add_child(p)
 				p.setup_linear(arena, self, global_position, dir, 8.2, 24.0, 2.2, dmg, "physical", Color(0.22, 0.95, 0.55), true, "guanyu_q")
 				SkillVFX.spawn_slash_arc(arena, global_position, dir, 7.8, 2.8, Color(0.24, 0.96, 0.56), 0.30)
-				AudioSynth.play("heavy_hit", -5.0)
+				_play_sfx("heavy_hit", -5.0)
 			else:
 				var dmg := 240.0 + 55.0 * float(rank - 1) + ad * 1.10
 				SkillVFX.spawn_ring(arena, global_position, 4.2, Color(0.24, 0.94, 0.52), 0.30)
 				var enemies: Array = arena.get_units_in_radius(global_position, 4.2, team, true, false)
 				for e in enemies:
 					e.take_damage(self, dmg, "physical", false, "guanyu_q")
-				AudioSynth.play("slash", -6.0)
+				_play_sfx("slash", -6.0)
 		1:
 			cleanse_cc()
 			guanyu_speed_timer = 2.0
@@ -1252,8 +1295,8 @@ func _cast_guanyu(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 				guanyu_is_charged = false
 				_start_dash(dir, 20.0, 0.26, 0.0, 0.0, 0.0, 2.0)
 				var dmg := 270.0 + 60.0 * float(rank - 1) + ad * 1.10
-				get_tree().create_timer(0.24).timeout.connect(func():
-					if is_instance_valid(self) and is_instance_valid(arena) and alive:
+				get_tree().create_timer(0.24, false).timeout.connect(func():
+					if is_instance_valid(self) and is_instance_valid(arena) and arena.get("match_ended") != true and alive:
 						SkillVFX.spawn_aoe_flash(arena, global_position, 3.2, Color(0.28, 0.96, 0.56), 0.35)
 						SkillVFX.spawn_ring(arena, global_position, 3.4, Color(0.28, 0.96, 0.56), 0.32)
 						var foes: Array = arena.get_units_in_radius(global_position, 3.2, team, true, false)
@@ -1262,10 +1305,10 @@ func _cast_guanyu(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 							f.apply_stun(0.75)
 							f.apply_knockback(f.global_position - global_position, 11.0, 0.24)
 				)
-				AudioSynth.play("heavy_hit", -6.0)
+				_play_sfx("heavy_hit", -6.0)
 			else:
 				SkillVFX.spawn_ring(arena, global_position, 2.4, Color(0.32, 0.95, 0.65), 0.3)
-				AudioSynth.play("shield", -8.0)
+				_play_sfx("shield", -8.0)
 			recalc_stats()
 		2:
 			guanyu_ult_timer = 10.0
@@ -1279,7 +1322,11 @@ func _cast_guanyu(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 				SkillVFX.spawn_slash_arc(arena, global_position, dir, 9.2, 4.4, Color(0.25, 0.98, 0.55), 0.45)
 			else:
 				guanyu_charge = minf(100.0, guanyu_charge + 50.0)
-			AudioSynth.play("ult", -4.0)
+				if guanyu_charge >= 100.0 and not guanyu_is_charged:
+					guanyu_is_charged = true
+					recalc_stats()
+					SkillVFX.spawn_ring(arena, global_position, 2.2, Color(0.25, 0.95, 0.55), 0.3)
+			_play_sfx("ult", -4.0)
 
 
 func _cast_machao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> void:
@@ -1291,7 +1338,7 @@ func _cast_machao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 			arena.add_child(p)
 			p.setup_linear(arena, self, global_position, dir, 10.5, 25.0, 1.25, dmg, "physical", Color(0.45, 0.95, 1.0), false, "machao_q")
 			p.plant_spear_on_end = true
-			AudioSynth.play("spear", -6.0)
+			_play_sfx("spear", -6.0)
 		1:
 			skill_cooldowns[1] = get_skill_cd_max(1)
 			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
@@ -1305,7 +1352,7 @@ func _cast_machao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 			p.slow_pct = 0.30
 			p.slow_dur = 1.5
 			p.plant_spear_on_end = true
-			AudioSynth.play("spear", -7.0)
+			_play_sfx("spear", -7.0)
 		2:
 			if machao_ult_timer > 0.0 and machao_recall_charges > 0:
 				var spear: Projectile = arena.find_nearest_machao_spear(self)
@@ -1315,7 +1362,7 @@ func _cast_machao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 					spear.damage = 240.0 + 65.0 * float(rank - 1) + ad * 0.85
 					spear.dmg_type = "physical"
 					spear.trigger_recall()
-					AudioSynth.play("spear", -5.0)
+					_play_sfx("spear", -5.0)
 					if machao_recall_charges <= 0:
 						machao_ult_timer = 0.0
 						skill_cooldowns[2] = get_skill_cd_max(2)
@@ -1324,7 +1371,7 @@ func _cast_machao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 				machao_recall_charges = 4
 				machao_recall_lock = 0.15
 				SkillVFX.spawn_ring(arena, global_position, 2.8, Color(0.45, 0.95, 1.0), 0.35)
-				AudioSynth.play("ult", -5.0)
+				_play_sfx("ult", -5.0)
 
 
 func _cast_zhangfei(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> void:
@@ -1347,7 +1394,7 @@ func _cast_zhangfei(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> 
 				hit_count += 1
 			if not beast and hit_count > 0:
 				mana = minf(100.0, mana + 15.0)
-			AudioSynth.play("heavy_hit", -5.0)
+			_play_sfx("heavy_hit", -5.0)
 		1:
 			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
 			var dist := minf(diff.length(), 7.2)
@@ -1361,7 +1408,7 @@ func _cast_zhangfei(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> 
 				for f in foes:
 					f.take_damage(self, dmg, "physical", false, "zhangfei_e")
 					f.apply_slow(0.40, 1.5)
-				AudioSynth.play("heavy_hit", -5.0)
+				_play_sfx("heavy_hit", -5.0)
 			else:
 				var sh := 480.0 + 130.0 * float(rank - 1) + max_hp * 0.10
 				apply_shield(sh, 4.0)
@@ -1371,7 +1418,7 @@ func _cast_zhangfei(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> 
 						a.apply_shield(sh * 0.85, 4.0)
 				mana = minf(100.0, mana + 18.0)
 				SkillVFX.spawn_ring(arena, global_position, 4.0, Color(1.0, 0.72, 0.25), 0.35)
-				AudioSynth.play("shield", -6.0)
+				_play_sfx("shield", -6.0)
 		2:
 			mana = 0.0
 			var sh := max_hp * 0.40
@@ -1383,14 +1430,17 @@ func _cast_zhangfei(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> 
 			var dmg := 440.0 + 130.0 * float(rank - 1) + ad * 1.2
 			SkillVFX.spawn_slash_arc(arena, global_position, dir, 10.5, 3.8, Color(1.0, 0.32, 0.14), 0.45)
 			SkillVFX.spawn_pillar(arena, global_position, 1.8, 5.2, Color(1.0, 0.30, 0.12), 0.5)
-			var foes: Array = arena.get_units_in_radius(global_position + dir * 5.2, 5.4, team, true, false)
+			var right_dir := Vector3(-dir.z, 0.0, dir.x)
+			var foes: Array = arena.get_units_in_radius(global_position + dir * 5.2, 5.8, team, true, false)
 			for f in foes:
 				var to_f := Vector3(f.global_position.x - global_position.x, 0.0, f.global_position.z - global_position.z)
-				if to_f.dot(dir) >= -1.0:
+				var fwd := to_f.dot(dir)
+				var lat := absf(to_f.dot(right_dir))
+				if (fwd >= -0.8 and fwd <= 10.8 and lat <= 2.9 + f.unit_radius) or to_f.length() <= 2.2:
 					f.take_damage(self, dmg, "physical", false, "zhangfei_r")
 					f.apply_stun(1.5)
 					f.apply_knockback(dir, 14.0, 0.32)
-			AudioSynth.play("ult", -3.0)
+			_play_sfx("ult", -3.0)
 
 
 func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> void:
@@ -1403,7 +1453,7 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 				var p := Projectile.new()
 				arena.add_child(p)
 				p.setup_linear(arena, self, global_position, wdir, 9.5, 22.0, 1.15, dmg, "magic", Color(0.38, 0.85, 1.0), true, "zhuge_q")
-			AudioSynth.play("magic", -6.0)
+			AudioSynth.play("magic", -6.0) if is_player else _play_sfx("magic", -6.0)
 		1:
 			if zhuge_e_charges == 3:
 				zhuge_e_recharge = get_skill_cd_max(1)
@@ -1425,13 +1475,15 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 					f.apply_slow(0.75, 1.2)
 					if f.is_hero():
 						_add_zhuge_mark(1)
-			AudioSynth.play("magic", -6.0)
+			_play_sfx("magic", -6.0)
 		2:
-			# 锁定目标或距离目标点最近的敌方英雄
+			# 锁定目标或距离目标点最近的可见敌方英雄
 			var lock_target: UnitBase = null
 			var best_d := 99999.0
-			var foes: Array = arena.get_units_in_radius(global_position, 13.0, team, true, true)
+			var foes: Array = arena.get_units_in_radius(global_position, 12.5, team, true, true)
 			for f in foes:
+				if not f.is_visible_to(team):
+					continue
 				var d := Vector2(f.global_position.x - target_pos.x, f.global_position.z - target_pos.z).length()
 				if d < best_d:
 					best_d = d
@@ -1445,7 +1497,7 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 			zhuge_ult_rank = rank
 			zhuge_ult_channel = 1.25
 			SkillVFX.spawn_ring(arena, lock_target.global_position, 2.0, Color(0.40, 0.90, 1.0), 0.8)
-			AudioSynth.play("ult", -6.0)
+			_play_sfx("ult", -6.0)
 
 
 func _launch_zhuge_spirit_bomb() -> void:
@@ -1458,7 +1510,7 @@ func _launch_zhuge_spirit_bomb() -> void:
 	p.setup_targeted(arena, self, zhuge_ult_target, dmg, "magic", 21.0, Color(0.35, 0.90, 1.0), 0.55, false, "zhuge_ult")
 	p.interceptable_hero = true
 	zhuge_ult_target = null
-	AudioSynth.play("magic", -4.0)
+	_play_sfx("magic", -4.0)
 
 
 func _cast_huangzhong(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> void:
@@ -1472,7 +1524,7 @@ func _cast_huangzhong(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 				apply_shield(320.0 + ad * 0.60, 2.5)
 			recalc_stats()
 			SkillVFX.spawn_ring(arena, global_position, 2.4, Color(1.0, 0.72, 0.24), 0.28)
-			AudioSynth.play("slash", -6.0)
+			_play_sfx("slash", -6.0)
 		1:
 			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
 			var dist := minf(diff.length(), 9.0)
@@ -1484,13 +1536,13 @@ func _cast_huangzhong(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 			p.slow_pct = 0.45
 			p.slow_dur = 2.0
 			apply_shield(340.0 + 60.0 * float(rank - 1) + ad * 0.55, 3.0)
-			AudioSynth.play("spear", -7.0)
+			_play_sfx("spear", -7.0)
 		2:
 			huangzhong_ult_timer = 8.0
 			recalc_stats()
 			SkillVFX.spawn_pillar(arena, global_position, 1.4, 4.2, Color(1.0, 0.55, 0.18), 0.45)
 			SkillVFX.spawn_ring(arena, global_position, 3.6, Color(1.0, 0.55, 0.18), 0.40)
-			AudioSynth.play("ult", -4.0)
+			_play_sfx("ult", -4.0)
 
 
 func _daqiao_heal_lowest_ally(rank: int) -> void:
@@ -1517,6 +1569,15 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 		0:
 			daqiao_speed_timer = 2.2
 			recalc_stats()
+			var right_dir := Vector3(-dir.z, 0.0, dir.x)
+			var wave_allies: Array = arena.get_units_in_radius(global_position + dir * 4.5, 5.5, team, false, true)
+			for a in wave_allies:
+				if a != self and a is HeroUnit:
+					var ah := a as HeroUnit
+					var to_a := Vector3(ah.global_position.x - global_position.x, 0.0, ah.global_position.z - global_position.z)
+					if to_a.dot(dir) >= -1.0 and absf(to_a.dot(right_dir)) <= 2.4:
+						ah.daqiao_aura_timer = maxf(ah.daqiao_aura_timer, 2.2)
+						ah.recalc_stats()
 			var dmg := 240.0 + 50.0 * float(rank - 1) + ap * 0.65
 			var p := Projectile.new()
 			arena.add_child(p)
@@ -1525,7 +1586,7 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 				if hit_u and is_instance_valid(hit_u) and hit_u.alive:
 					hit_u.apply_knockback(dir, 10.5, 0.26)
 			SkillVFX.spawn_slash_arc(arena, global_position, dir, 5.2, 2.0, Color(0.32, 0.94, 0.92), 0.28)
-			AudioSynth.play("magic", -6.0)
+			_play_sfx("magic", -6.0)
 		1:
 			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
 			var dist := minf(diff.length(), 8.8)
@@ -1543,7 +1604,7 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 			var allies: Array = arena.get_units_in_radius(center, 3.2, team, false, true)
 			for a in allies:
 				a.apply_shield(sh, 4.0)
-			AudioSynth.play("shield", -6.0)
+			_play_sfx("shield", -6.0)
 		2:
 			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
 			var dist := minf(diff.length(), 9.0)
@@ -1565,9 +1626,9 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 					ah.apply_shield(sh, 5.0)
 					ah.ally_as_buff_timer = 6.0
 					ah.recalc_stats()
-					if ah.ai_controller != null:
+					if ah.ai_controller != null and ah.hp > ah.max_hp * 0.40:
 						ah.ai_controller.call("set_rally", center, 5.0)
-			AudioSynth.play("ult", -4.0)
+			_play_sfx("ult", -4.0)
 
 
 # === 召唤师技能、恢复与回城 ===
@@ -1591,33 +1652,36 @@ func cast_summoner_skill(target_pos: Vector3) -> bool:
 			SkillVFX.spawn_burst_orb(arena, global_position, 0.9, Color(1.0, 0.90, 0.35), 0.28)
 			global_position = dest
 			SkillVFX.spawn_burst_orb(arena, global_position, 1.1, Color(1.0, 0.90, 0.35), 0.32)
-			AudioSynth.play("magic", -7.0)
+			_play_sfx("magic", -7.0)
 		"execute":
 			SkillVFX.spawn_ring(arena, global_position, 4.5, Color(0.95, 0.25, 0.20), 0.3)
 			var foes: Array = arena.get_units_in_radius(global_position, 4.5, team, true, true)
 			for f in foes:
 				var miss := maxf(0.0, f.max_hp - f.hp)
 				f.take_damage(self, 160.0 + miss * 0.16, "true", false, "execute")
-			AudioSynth.play("heavy_hit", -5.0)
+			_play_sfx("heavy_hit", -5.0)
 		"heal":
 			var allies: Array = arena.get_units_in_radius(global_position, 6.0, team, false, true)
 			for a in allies:
 				a.heal(a.max_hp * 0.15)
 				if a is HeroUnit:
 					var ha := a as HeroUnit
-					ha.guanyu_speed_timer = maxf(ha.guanyu_speed_timer, 1.8)
+					ha.heal_speed_timer = maxf(ha.heal_speed_timer, 2.0)
 					ha.recalc_stats()
 			SkillVFX.spawn_ring(arena, global_position, 5.5, Color(0.30, 0.95, 0.45), 0.4)
-			AudioSynth.play("shield", -6.0)
+			_play_sfx("shield", -6.0)
 		"smite":
 			var targets: Array = arena.get_units_in_radius(global_position, 6.5, team, true, false)
 			var best: UnitBase = null
 			for t in targets:
-				if t.unit_type == "monster":
+				if t.unit_type == "monster" and t.is_visible_to(team):
 					best = t
 					break
-			if best == null and targets.size() > 0:
-				best = targets[0]
+			if best == null:
+				for t in targets:
+					if t.is_visible_to(team) and not t.is_structure():
+						best = t
+						break
 			if best != null:
 				var dmg := (950.0 + float(level) * 90.0) if not best.is_hero() else (180.0 + float(level) * 35.0)
 				best.take_damage(self, dmg, "true", false, "smite")
@@ -1626,17 +1690,17 @@ func cast_summoner_skill(target_pos: Vector3) -> bool:
 				else:
 					best.apply_slow(0.45, 2.0)
 				SkillVFX.spawn_pillar(arena, best.global_position, 0.8, 4.5, Color(1.0, 0.72, 0.20), 0.35)
-				AudioSynth.play("heavy_hit", -6.0)
+				_play_sfx("heavy_hit", -6.0)
 		"purify":
 			cleanse_cc()
 			unstoppable_timer = 1.5
 			SkillVFX.spawn_ring(arena, global_position, 2.8, Color(0.45, 0.95, 1.0), 0.35)
-			AudioSynth.play("shield", -6.0)
+			_play_sfx("shield", -6.0)
 		"frenzy":
 			frenzy_timer = 7.0
 			recalc_stats()
 			SkillVFX.spawn_pillar(arena, global_position, 1.3, 4.0, Color(0.95, 0.22, 0.38), 0.45)
-			AudioSynth.play("ult", -6.0)
+			_play_sfx("ult", -6.0)
 
 	stats_changed.emit()
 	return true
@@ -1651,7 +1715,7 @@ func cast_recovery() -> bool:
 	if resource_type == "mana":
 		mana = minf(max_mana, mana + max_mana * 0.18)
 	SkillVFX.spawn_ring(arena, global_position, 2.4, Color(0.35, 0.95, 0.48), 0.35)
-	AudioSynth.play("shield", -9.0)
+	_play_sfx("shield", -9.0)
 	stats_changed.emit()
 	return true
 
@@ -1664,7 +1728,7 @@ func start_recall() -> bool:
 	is_recalling = true
 	recall_timer = 4.0
 	SkillVFX.spawn_ring(arena, global_position, 2.2, Color(0.35, 0.78, 1.0), 0.5)
-	AudioSynth.play("recall", -9.0)
+	_play_sfx("recall", -9.0)
 	return true
 
 
@@ -1682,11 +1746,15 @@ func _complete_recall() -> void:
 		if resource_type == "mana":
 			mana = max_mana
 		SkillVFX.spawn_ring(arena, global_position, 3.0, Color(0.35, 0.85, 1.0), 0.45)
+		if ai_controller != null and ai_controller.has_method("on_recalled"):
+			ai_controller.call("on_recalled")
 
 
 func _start_dash(dir: Vector3, speed: float, duration: float, dmg: float, stun: float, kb: float, radius: float, cd_reduce_slot: int = -1) -> void:
 	dash_active = true
-	dash_vel = Vector3(dir.x, 0.0, dir.z).normalized() * speed
+	var raw_d := Vector3(dir.x, 0.0, dir.z)
+	var d := raw_d.normalized() if raw_d.length_squared() > 0.0004 else -transform.basis.z
+	dash_vel = d * speed
 	dash_timer = duration
 	dash_hit_units.clear()
 	dash_damage = dmg
@@ -1715,13 +1783,55 @@ func on_hero_died(killer: Node3D) -> void:
 	last_shutdown_streak = kill_streak
 	kill_streak = 0
 	is_recalling = false
+	recall_timer = 0.0
 	dash_active = false
+	dash_vel = Vector3.ZERO
+	dash_timer = 0.0
 	zhuge_ult_channel = 0.0
+	_zhuge_beam_timer = 0.0
+	zhuge_ult_target = null
+	zhuge_orbs = 0
 	huangzhong_ult_timer = 0.0
 	huangzhong_q_timer = 0.0
 	huangzhong_passive_stacks = 0
 	ally_as_buff_timer = 0.0
-	recalc_stats()
+	heal_speed_timer = 0.0
+	daqiao_speed_timer = 0.0
+	daqiao_aura_timer = 0.0
+	frenzy_timer = 0.0
+	spellblade_ready = false
+	spellblade_haste_timer = 0.0
+	liubei_ult_timer = 0.0
+	liubei_speed_timer = 0.0
+	liubei_double_shot = false
+	liubei_double_shot_timer = 0.0
+	liubei_passive_stacks = 0
+	guanyu_ult_timer = 0.0
+	guanyu_speed_timer = 0.0
+	guanyu_charge = 0.0
+	guanyu_is_charged = false
+	machao_ult_timer = 0.0
+	machao_recall_charges = 0
+	machao_recall_lock = 0.0
+	machao_lunge_ready = false
+	machao_lunge_timer = 0.0
+	machao_speed_timer = 0.0
+	unstoppable_timer = 0.0
+	invulnerable_timer = 0.0
+	burn_timer = 0.0
+	_burn_tick_accum = 0.0
+	blue_buff_timer = 0.0
+	red_buff_timer = 0.0
+	tyrant_buff_timer = 0.0
+	overlord_buff_timer = 0.0
+	shield = 0.0
+	shield_timer = 0.0
+	if _shield_bubble:
+		_shield_bubble.visible = false
+	if hero_id == "zhangfei":
+		_set_zhangfei_beast(false)
+	else:
+		recalc_stats()
 	visible = false
 	var match_min: float = arena.match_time / 60.0 if arena else 0.0
 	respawn_timer = clampf(6.0 + float(level) * 1.1 + match_min * 0.7, 6.0, 26.0)
@@ -1763,4 +1873,6 @@ func respawn_at_fountain() -> void:
 		mana = maxf(mana, 40.0)
 	shield = 0.0
 	cleanse_cc()
+	if ai_controller != null and ai_controller.has_method("on_recalled"):
+		ai_controller.call("on_recalled")
 	SkillVFX.spawn_ring(arena, global_position, 2.8, Color(0.45, 0.90, 1.0), 0.45)
