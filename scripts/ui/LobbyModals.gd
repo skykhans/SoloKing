@@ -320,7 +320,7 @@ func open_codex(focus_hero: String = "liubei") -> void:
 			list.remove_child(c)
 			c.queue_free()
 		var rules := [
-			["时间轴机制", "02:00 暴君与主宰降临 + 对抗路原初法阵激活；04:00 外塔前期保护解除；10:00 暗影进化；20:00 风暴龙王降临！"],
+			["时间轴机制", "02:00 暴君与主宰降临；04:00 外塔前期保护解除；10:00 暗影进化；20:00 风暴龙王降临！"],
 			["野区与Buff转移", "击杀持红/蓝Buff敌方英雄可直接缴获继承剩余时长；打野刀额外对野伤+40%、经验+30%且击杀野怪可叠层，并将惩击升级为寒冰惩击。"],
 			["战争迷雾与视野", "非草丛敌人超出己方英雄/防御塔/兵线/视野之灵照亮半径会进入迷雾隐藏；破二塔后会于野区巡逻视野之灵。"],
 			["大乔大招与主动装", "购买辉月/纯净苍穹/救赎之翼/奔狼纹章后可按 [Z] 主动释放；友方大乔开启沧海之门时按 [G] 可一键参团。"],
@@ -368,7 +368,7 @@ func open_career() -> void:
 	bhb.add_theme_constant_override("separation", 24)
 	banner.add_child(bhb)
 	bhb.add_child(_lbl("当前段位：%s" % rank["label"], 22, rank["color"]))
-	bhb.add_child(_lbl("历史MVP：%d 次  |  累计推塔：%d  |  最近战绩：%d/%d 胜" % [GameState.lifetime_mvps, GameState.lifetime_towers, wins, total_games], 14, IVORY))
+	bhb.add_child(_lbl("历史MVP：%d 次  |  累计推塔：%d  |  点赞：%d  |  最近战绩：%d/%d 胜" % [GameState.lifetime_mvps, GameState.lifetime_towers, GameState.lifetime_likes, wins, total_games], 14, IVORY))
 
 	var split := HBoxContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL

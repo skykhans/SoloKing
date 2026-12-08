@@ -53,7 +53,7 @@ static func get_road_mat() -> ShaderMaterial:
 shader_type spatial;
 render_mode specular_disabled;
 """ + GROUND_SHADER + """
-uniform sampler2D paving : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D paving : source_color, repeat_enable, filter_linear_mipmap;
 varying vec2 lane;
 varying vec2 ground;
 

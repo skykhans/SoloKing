@@ -22,6 +22,7 @@ var _cached_size: Vector2 = Vector2.ZERO
 var _fog_img: Image = null
 var _fog_tex: ImageTexture = null
 var _fog_timer: float = 0.0
+var _fog_probe: Vector3 = Vector3.ZERO
 
 
 func add_ping(world_pos: Vector3, col: Color) -> void:
@@ -90,10 +91,10 @@ func _process(dt: float) -> void:
 	_redraw_timer -= dt
 	_fog_timer -= dt
 	if _fog_timer <= 0.0:
-		_fog_timer = 0.12
+		_fog_timer = 0.33
 		_update_fog_texture()
 	if _redraw_timer <= 0.0:
-		_redraw_timer = 0.05
+		_redraw_timer = 0.08
 		var aid: int = arena.get_instance_id() if arena != null else -1
 		if _terrain_layer and (aid != _cached_arena_id or not size.is_equal_approx(_cached_size)):
 			_cached_arena_id = aid
@@ -105,17 +106,17 @@ func _process(dt: float) -> void:
 func _update_fog_texture() -> void:
 	if not GameState.show_fog_of_war or arena == null or not arena.has_method("get_map_bounds") or not arena.has_method("has_team_vision"):
 		return
-	const GRID := 28
+	const GRID := 20
 	if _fog_img == null:
 		_fog_img = Image.create(GRID, GRID, false, Image.FORMAT_RGBA8)
 	var bounds: Rect2 = arena.get_map_bounds()
 	var fog_col := Color(0.02, 0.04, 0.045, 0.44)
 	var clear_col := Color(0.0, 0.0, 0.0, 0.0)
 	for py in GRID:
-		var wz := bounds.position.y + ((float(py) + 0.5) / float(GRID)) * bounds.size.y
+		_fog_probe.z = bounds.position.y + ((float(py) + 0.5) / float(GRID)) * bounds.size.y
 		for px in GRID:
-			var wx := bounds.position.x + ((float(px) + 0.5) / float(GRID)) * bounds.size.x
-			var lit: bool = arena.has_team_vision(GameState.TEAM_BLUE, Vector3(wx, 0.0, wz))
+			_fog_probe.x = bounds.position.x + ((float(px) + 0.5) / float(GRID)) * bounds.size.x
+			var lit: bool = arena.has_team_vision(GameState.TEAM_BLUE, _fog_probe)
 			_fog_img.set_pixel(px, py, clear_col if lit else fog_col)
 	if _fog_tex == null:
 		_fog_tex = ImageTexture.create_from_image(_fog_img)
@@ -142,7 +143,7 @@ func _draw() -> void:
 	var bounds: Rect2 = arena.get_map_bounds()
 
 	if arena.has_method("get_portals"):
-		var portals: Array = arena.call("get_portals")
+		var portals: Array = arena.get_portals()
 		var active := float(arena.get("match_time")) >= 120.0 or bool(arena.get("is_training"))
 		var p_col := Color(0.35, 0.92, 1.0, 0.90 if active else 0.35)
 		for pt_raw in portals:
@@ -152,7 +153,7 @@ func _draw() -> void:
 			draw_circle(mp, 1.8, p_col, true, -1.0, true)
 
 	if arena.has_method("get_vision_spirits"):
-		var spirits: Array = arena.call("get_vision_spirits")
+		var spirits: Array = arena.get_vision_spirits()
 		for sp_raw in spirits:
 			var sp: Dictionary = sp_raw
 			var sp_col := BLUE if int(sp["team"]) == GameState.TEAM_BLUE else RED
@@ -163,8 +164,12 @@ func _draw() -> void:
 		_draw_camp(monster, _world_to_map(monster.global_position, bounds), font)
 
 	for tower: TowerUnit in arena.get_all_towers():
+		var tpt := _world_to_map(tower.global_position, bounds)
 		if tower.alive:
-			_draw_structure(_world_to_map(tower.global_position, bounds), tower)
+			_draw_structure(tpt, tower)
+		elif tower.tier < 3:
+			draw_rect(Rect2(tpt - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), Color(0.28, 0.31, 0.30, 0.72))
+			draw_rect(Rect2(tpt - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), Color(0.45, 0.48, 0.46, 0.55), false, 0.8)
 
 	for minion: MinionUnit in arena.get_all_minions():
 		if minion.alive and minion.is_visible_to(GameState.TEAM_BLUE):
@@ -195,18 +200,20 @@ func _draw_terrain(canvas: CanvasItem, bounds: Rect2, config: Dictionary) -> voi
 	var scale_axes := size / bounds.size
 	var duel: bool = config["mode"] == "1v1"
 	var river_width := (8.0 if duel else 9.6) * scale_axes.x
-	_draw_river_band(canvas, duel, river_width, Color("385852"))
-	_draw_river_band(canvas, duel, river_width - 3.0, Color("2b4947"))
-	_draw_river_band(canvas, duel, 1.0, Color("426762"))
+	_draw_river_band(canvas, bounds, duel, river_width, Color("385852"))
+	_draw_river_band(canvas, bounds, duel, maxf(1.5, river_width - 3.0), Color("2b4947"))
+	_draw_river_band(canvas, bounds, duel, 1.0, Color("426762"))
 
 	for obstacle: Dictionary in config["obstacles"]:
 		var center := _world_to_map(obstacle["pos"], bounds)
 		var half_size: Vector2 = obstacle["half"] * scale_axes
-		_draw_landform(canvas, Rect2(center - half_size, half_size * 2.0), Color("283831"), Color("374c41"))
+		var rot_deg: float = float(obstacle.get("rot", 0.0))
+		_draw_landform(canvas, center, half_size, rot_deg, Color("283831"), Color("374c41"))
 	for bush: Dictionary in config["bushes"]:
 		var center := _world_to_map(bush["pos"], bounds)
 		var bush_size: Vector2 = bush["size"] * scale_axes
-		_draw_landform(canvas, Rect2(center - bush_size * 0.5, bush_size), Color("3a5445"), Color("56725d"))
+		var rot_deg: float = float(bush.get("rot", 0.0))
+		_draw_landform(canvas, center, bush_size * 0.5, rot_deg, Color("3a5445"), Color("56725d"))
 
 	var blue_base := _world_to_map(config["blue_crystal"], bounds)
 	var red_base := _world_to_map(config["red_crystal"], bounds)
@@ -219,25 +226,33 @@ func _draw_terrain(canvas: CanvasItem, bounds: Rect2, config: Dictionary) -> voi
 		canvas.draw_polyline(points, Color("77705a"), 6.0 if duel else 3.0, true)
 
 
-func _draw_river_band(canvas: CanvasItem, duel: bool, width: float, color: Color) -> void:
+func _draw_river_band(canvas: CanvasItem, bounds: Rect2, duel: bool, width: float, color: Color) -> void:
 	if duel:
 		canvas.draw_rect(Rect2((size.x - width) * 0.5, 0.0, width, size.y), color)
 		return
-	var edge := Vector2(width * 0.5 * size.length() / size.y, width * 0.5 * size.length() / size.x)
-	canvas.draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(edge.x, 0.0),
-		Vector2(size.x, size.y - edge.y), size, Vector2(size.x - edge.x, size.y), Vector2(0.0, edge.y)]), color)
+	var p0 := _world_to_map(Vector3(-41.0, 0.0, -41.0), bounds)
+	var p1 := _world_to_map(Vector3(41.0, 0.0, 41.0), bounds)
+	canvas.draw_line(p0, p1, color, width, true)
+	canvas.draw_circle(p0, width * 0.5, color, true, -1.0, true)
+	canvas.draw_circle(p1, width * 0.5, color, true, -1.0, true)
 
 
-func _draw_landform(canvas: CanvasItem, rect: Rect2, fill: Color, edge: Color) -> void:
-	var corner := minf(2.5, minf(rect.size.x, rect.size.y) * 0.32)
-	var p := rect.position
-	var e := rect.end
-	var outline := PackedVector2Array([
-		Vector2(p.x + corner, p.y), Vector2(e.x - corner, p.y),
-		Vector2(e.x, p.y + corner), Vector2(e.x, e.y - corner),
-		Vector2(e.x - corner, e.y), Vector2(p.x + corner, e.y),
-		Vector2(p.x, e.y - corner), Vector2(p.x, p.y + corner),
-	])
+func _draw_landform(canvas: CanvasItem, center: Vector2, half_size: Vector2, rot_deg: float, fill: Color, edge: Color) -> void:
+	var corner := minf(2.5, minf(half_size.x, half_size.y) * 0.64)
+	var hx := half_size.x
+	var hz := half_size.y
+	var local_pts: Array[Vector2] = [
+		Vector2(-hx + corner, -hz), Vector2(hx - corner, -hz),
+		Vector2(hx, -hz + corner), Vector2(hx, hz - corner),
+		Vector2(hx - corner, hz), Vector2(-hx + corner, hz),
+		Vector2(-hx, hz - corner), Vector2(-hx, -hz + corner),
+	]
+	var rad := deg_to_rad(rot_deg)
+	var cos_t := cos(rad)
+	var sin_t := sin(rad)
+	var outline := PackedVector2Array()
+	for lp in local_pts:
+		outline.append(center + Vector2(lp.x * cos_t + lp.y * sin_t, -lp.x * sin_t + lp.y * cos_t))
 	canvas.draw_colored_polygon(outline, fill)
 	canvas.draw_polyline(PackedVector2Array([outline[7], outline[0], outline[1], outline[2]]), edge, 1.0, true)
 

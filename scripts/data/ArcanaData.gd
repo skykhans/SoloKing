@@ -1,6 +1,8 @@
 class_name ArcanaData
 extends RefCounted
 
+const GuanyuVisual := preload("res://scripts/art/GuanyuVisual.gd")
+
 # 铭文系统（红 / 蓝 / 绿各提供10枚整套加成）、单机排位段位、英雄熟练度与成就字典
 
 const SLOTS := ["red", "blue", "green"]
@@ -131,6 +133,70 @@ const ACHIEVEMENTS: Array[Dictionary] = [
 	{"id": "master_win", "name": "宗师认证", "desc": "在【宗师挑战】难度赢下一场5v5"},
 	{"id": "all_hero_win", "name": "蜀汉全才", "desc": "使用至少4位不同英雄取得胜利"},
 ]
+
+const SKINS: Dictionary = {
+	"liubei": {"default": "仁德蜀主", "epic": "汉昭烈帝", "primary": Color("7d242c"), "accent": Color("f0bd4d")},
+	"guanyu": {"default": "武圣忠义", "epic": "冰锋战神", "primary": Color("4292c6"), "accent": Color("c2f2ff")},
+	"machao": {"default": "锦衣神威", "epic": "神威雷枪", "primary": Color("e5b342"), "accent": Color("6ef0ff")},
+	"zhangfei": {"default": "万夫莫敌", "epic": "乱世虎臣", "primary": Color("5f2b78"), "accent": Color("ff923b")},
+	"zhugeliang": {"default": "绝代智谋", "epic": "武陵仙君", "primary": Color("d96894"), "accent": Color("ffe3f0")},
+	"huangzhong": {"default": "老当益壮", "epic": "烈魂重炮", "primary": Color("2d616b"), "accent": Color("ff7f36")},
+	"daqiao": {"default": "沧海之曜", "epic": "白鹤梁神女", "primary": Color("3ea896"), "accent": Color("f5ecd0")},
+}
+
+static var _skin_mat_cache: Dictionary = {}
+
+
+static func get_skin_name(hero_id: String, skin_id: String) -> String:
+	var rec: Dictionary = SKINS.get(hero_id, {})
+	return String(rec.get(skin_id, rec.get("default", "经典")))
+
+
+static func apply_skin_tint(root: Node3D, hero_id: String, skin_id: String) -> void:
+	if root == null or root.has_meta("is_external_glb") or skin_id != "epic" or not SKINS.has(hero_id):
+		return
+	var spec: Dictionary = SKINS[hero_id]
+	var pri: Color = spec["primary"]
+	var acc: Color = spec["accent"]
+	if hero_id == "guanyu":
+		var mounted := root.get_node("Body/GuanyuVisual") as GuanyuVisual
+		mounted.apply_epic_palette(pri, acc)
+		return
+	_tint_node_recursive(root, hero_id, pri, acc)
+
+
+static func _tint_node_recursive(node: Node, hero_id: String, pri: Color, acc: Color) -> void:
+	if node.name == "TeamRing" or node.name == "FacingMark":
+		return
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var om := mi.material_override
+		if om is StandardMaterial3D:
+			var sm := om as StandardMaterial3D
+			if sm.albedo_color.s >= 0.14 or sm.metallic >= 0.35:
+				mi.material_override = _get_tinted_skin_mat(hero_id, sm, pri, acc)
+		elif mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(s) as StandardMaterial3D
+				if sm != null and (sm.albedo_color.s >= 0.14 or sm.metallic >= 0.35):
+					mi.set_surface_override_material(s, _get_tinted_skin_mat(hero_id, sm, pri, acc))
+	for c in node.get_children():
+		_tint_node_recursive(c, hero_id, pri, acc)
+
+
+static func _get_tinted_skin_mat(hero_id: String, sm: StandardMaterial3D, pri: Color, acc: Color) -> StandardMaterial3D:
+	var key := "%s|%d" % [hero_id, sm.get_instance_id()]
+	var cached: Variant = _skin_mat_cache.get(key)
+	if cached is StandardMaterial3D:
+		return cached as StandardMaterial3D
+	var lum := sm.albedo_color.get_luminance()
+	var dup := sm.duplicate() as StandardMaterial3D
+	var target := acc if (sm.metallic >= 0.40 or lum > 0.65) else pri
+	dup.albedo_color = sm.albedo_color.lerp(target, 0.72)
+	if dup.emission_enabled:
+		dup.emission = dup.emission.lerp(acc, 0.75)
+	_skin_mat_cache[key] = dup
+	return dup
 
 
 static func get_preset(preset_id: String) -> Dictionary:

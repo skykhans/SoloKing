@@ -1,8 +1,13 @@
 class_name UnitBase
 extends Node3D
 
+const GuanyuVisual := preload("res://scripts/art/GuanyuVisual.gd")
+
 signal damaged(source: Node3D, amount: float, dmg_type: String, is_crit: bool)
 signal killed(killer: Node3D)
+
+static var _shield_mesh: SphereMesh = null
+static var _shield_mat: StandardMaterial3D = null
 
 var unit_type: String = "unit" # "hero", "minion", "monster", "tower", "crystal"
 var unit_name: String = "单位"
@@ -90,12 +95,18 @@ var offhand_pivot: Node3D = null
 var left_leg_pivot: Node3D = null
 var right_leg_pivot: Node3D = null
 var cape_pivot: Node3D = null
-var horse_legs: Array[Node3D] = []
+var _mounted_visual: GuanyuVisual
 var anim_time: float = 0.0
 var attack_anim_timer: float = 0.0
 var attack_swing_alt: bool = false
 var walk_speed_norm: float = 0.0
+const HeroModelLoader := preload("res://scripts/entities/HeroModelLoader.gd")
+
 var _shield_bubble: MeshInstance3D = null
+var _anim_player: AnimationPlayer = null
+var _anim_clips: Dictionary = {}
+var _current_anim: String = ""
+var _attack_anim_lock: float = 0.0
 
 
 func bind_anim_nodes() -> void:
@@ -107,11 +118,17 @@ func bind_anim_nodes() -> void:
 	left_leg_pivot = visual_root.find_child("LeftLeg", true, false)
 	right_leg_pivot = visual_root.find_child("RightLeg", true, false)
 	cape_pivot = visual_root.find_child("CapePivot", true, false)
-	horse_legs.clear()
-	for i in 4:
-		var hl := visual_root.find_child("HorseLeg%d" % i, true, false) as Node3D
-		if hl != null:
-			horse_legs.append(hl)
+	_mounted_visual = visual_root.get_node_or_null("Body/GuanyuVisual") as GuanyuVisual
+	_anim_player = null
+	_anim_clips.clear()
+	_current_anim = ""
+	_attack_anim_lock = 0.0
+	var aps := visual_root.find_children("", "AnimationPlayer", true, false)
+	if not aps.is_empty():
+		_anim_player = aps[0] as AnimationPlayer
+		_anim_clips = HeroModelLoader.find_animation_clips(_anim_player)
+		if _anim_player.is_playing():
+			_current_anim = String(_anim_player.current_animation)
 
 
 func is_hero() -> bool:
@@ -221,9 +238,44 @@ func _process_status(dt: float) -> void:
 
 
 func update_visual_anim(dt: float) -> void:
+	if _attack_anim_lock > 0.0:
+		_attack_anim_lock = maxf(0.0, _attack_anim_lock - dt)
 	if body_node == null:
 		return
 	anim_time += dt
+	var culled := not visible
+	if not culled and arena != null and arena.has_method("get_camera_focus_world"):
+		var cf: Vector3 = arena.get_camera_focus_world()
+		if absf(global_position.x - cf.x) > 30.0 or absf(global_position.z - cf.z) > 24.0:
+			culled = true
+	if _anim_player != null:
+		if _anim_player.active == culled:
+			_anim_player.active = not culled
+		if culled:
+			return
+		var target_clip := ""
+		if not alive and _anim_clips.has("death"):
+			target_clip = _anim_clips["death"]
+		elif _attack_anim_lock > 0.0 and _anim_clips.has("attack"):
+			target_clip = _anim_clips["attack"]
+		elif walk_speed_norm > 0.05 and alive and _anim_clips.has("run"):
+			target_clip = _anim_clips["run"]
+		elif _anim_clips.has("idle"):
+			target_clip = _anim_clips["idle"]
+		if target_clip != "" and target_clip != _current_anim:
+			_current_anim = target_clip
+			_anim_player.play(target_clip, 0.14)
+		if target_clip != "" and target_clip == _anim_clips.get("run", ""):
+			_anim_player.speed_scale = clampf(0.8 + walk_speed_norm * 0.45, 0.75, 1.45)
+		else:
+			_anim_player.speed_scale = 1.0
+		if not _anim_clips.is_empty() and visual_root != null and visual_root.has_meta("is_external_glb"):
+			return
+	elif culled:
+		return
+	if _mounted_visual:
+		_mounted_visual.pose(dt, walk_speed_norm if alive else 0.0, attack_anim_timer, anim_time)
+		return
 	var stride := sin(anim_time * 12.0)
 	var is_moving := walk_speed_norm > 0.05 and alive
 	if is_moving:
@@ -239,14 +291,6 @@ func update_visual_anim(dt: float) -> void:
 		var leg_ang := stride * 0.55 * walk_speed_norm if is_moving else 0.0
 		left_leg_pivot.rotation.x = lerpf(left_leg_pivot.rotation.x, leg_ang, clampf(dt * 14.0, 0.0, 1.0))
 		right_leg_pivot.rotation.x = lerpf(right_leg_pivot.rotation.x, -leg_ang, clampf(dt * 14.0, 0.0, 1.0))
-
-	if horse_legs.size() == 4:
-		var fl := sin(anim_time * 13.0) * 0.62 * walk_speed_norm if is_moving else 0.0
-		var bl := sin(anim_time * 13.0 + 0.8) * 0.55 * walk_speed_norm if is_moving else 0.0
-		horse_legs[0].rotation.x = fl
-		horse_legs[2].rotation.x = fl * 0.85
-		horse_legs[1].rotation.x = -bl
-		horse_legs[3].rotation.x = -bl * 0.85
 
 	if cape_pivot:
 		var cape_ang := (0.25 + 0.42 * walk_speed_norm + sin(anim_time * 7.5) * 0.08) if is_moving else (0.08 + sin(anim_time * 2.5) * 0.04)
@@ -272,6 +316,14 @@ func update_visual_anim(dt: float) -> void:
 func trigger_attack_anim() -> void:
 	attack_anim_timer = 0.24
 	attack_swing_alt = not attack_swing_alt
+	if _anim_player != null and _anim_clips.has("attack"):
+		var atk_name: String = _anim_clips["attack"]
+		var atk_anim := _anim_player.get_animation(atk_name)
+		_attack_anim_lock = clampf(atk_anim.length if atk_anim != null else 0.35, 0.22, 0.55)
+		_current_anim = atk_name
+		if _anim_player.active:
+			_anim_player.play(atk_name, 0.08)
+			_anim_player.seek(0.0, true)
 
 
 func face_dir(dir: Vector3) -> void:
@@ -321,13 +373,19 @@ func add_shield(amount: float, duration: float) -> void:
 
 func _ensure_shield_bubble() -> void:
 	if _shield_bubble == null and visual_root != null:
+		if _shield_mesh == null:
+			_shield_mesh = SphereMesh.new()
+			_shield_mesh.radius = 1.0
+			_shield_mesh.height = 2.0
+			_shield_mesh.radial_segments = 14
+			_shield_mesh.rings = 8
+		if _shield_mat == null:
+			_shield_mat = HeroMeshFactory.make_mat(Color(0.98, 0.85, 0.35, 0.24), 0.2, 0.1, 0.9, 0.24)
 		_shield_bubble = MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radius = unit_radius * 1.45
-		sp.height = unit_radius * 2.9
-		_shield_bubble.mesh = sp
+		_shield_bubble.mesh = _shield_mesh
+		_shield_bubble.scale = Vector3.ONE * (unit_radius * 1.45)
 		_shield_bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_shield_bubble.material_override = HeroMeshFactory.make_mat(Color(0.98, 0.85, 0.35, 0.24), 0.2, 0.1, 0.9, 0.24)
+		_shield_bubble.material_override = _shield_mat
 		_shield_bubble.position = Vector3(0.0, 1.1, 0.0)
 		visual_root.add_child(_shield_bubble)
 	if _shield_bubble:
@@ -451,7 +509,7 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 	_last_effective_damage = effective_hp_dmg + absorbed
 	damage_taken += _last_effective_damage
 	if is_hero():
-		var src_name := "未知伤害"
+		var src_name := "高地泉水" if tag == "fountain" else "未知伤害"
 		var src_hid := ""
 		if source != null and is_instance_valid(source) and source is UnitBase:
 			var su := source as UnitBase

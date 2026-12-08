@@ -28,13 +28,16 @@ var _bushes: Array[Dictionary] = []
 var _obstacles: Array[Dictionary] = []
 var _blue_vision_buf: Array[Vector3] = []
 var _red_vision_buf: Array[Vector3] = []
-var _team_vision_sources: Dictionary = {GameState.TEAM_BLUE: [], GameState.TEAM_RED: []}
+var _alive_minion_buf: Array[MinionUnit] = []
 
 var _player: HeroUnit = null
 var _hud: BattleHUD = null
 var _camera: Camera3D = null
+var _world_env: WorldEnvironment = null
+var _sun_light: DirectionalLight3D = null
 var _cam_focus: Vector3 = Vector3.ZERO
 var _cam_locked: bool = true
+var _cam_manual_free: bool = false
 var _cam_zoom: float = 1.0
 var _mid_dragging: bool = false
 var _has_mouse_moved: bool = false
@@ -46,6 +49,11 @@ var _move_target: Vector3 = Vector3.ZERO
 var _move_path: Array[Vector3] = []
 var _has_move_target: bool = false
 var _nav_grid: NavGrid = null
+var _warmup_rack: Node3D = null
+var _warmup_frames: int = 0
+var _vis_timer: float = 0.0
+var _sep_minion_frame: int = 0
+var _obs_cache: Array[Dictionary] = []
 var _attack_target: UnitBase = null
 var _inspect_target: UnitBase = null
 var _locked_target: UnitBase = null
@@ -64,6 +72,8 @@ var _red_overlord_waves: int = 0
 var _blue_destroyed_tier2: Dictionary = {"TOP": false, "MID": false, "BOT": false}
 var _red_destroyed_tier2: Dictionary = {"TOP": false, "MID": false, "BOT": false}
 var _macro_timer: float = 12.0
+var _fountain_tick: float = 0.0
+var _announced_1m: bool = false
 var _announced_2m: bool = false
 var _announced_4m: bool = false
 var _announced_10m: bool = false
@@ -76,10 +86,12 @@ func _ready() -> void:
 	is_training = GameState.selected_mode == "training"
 	map_config = MapConfig.get_config(GameState.selected_mode)
 	_obstacles = map_config["obstacles"]
+	_build_obstacle_cache()
 
 	_setup_environment_and_camera()
 	var built := MapBuilder.build_map(self, map_config)
 	_bushes = built["bushes"]
+	_precompute_bush_cache()
 	_nav_grid = NavGrid.new()
 	_nav_grid.build(map_config["bounds"], _obstacles)
 
@@ -106,6 +118,13 @@ func _ready() -> void:
 	_skill_indicator = SkillIndicator.new()
 	add_child(_skill_indicator)
 	_cam_locked = GameState.camera_lock_default
+	_cam_manual_free = not _cam_locked
+	if _player != null:
+		_cam_focus = _player.global_position
+	_warmup_minion_assets()
+	SkillVFX.warmup(self, _cam_focus)
+	Projectile.warmup(self, 10)
+	_warmup_scene_shaders()
 
 	if is_training:
 		_hud.show_banner("训练营已就绪 · 左侧可随时调节金币/等级/冷却", 3.2, Color(0.45, 0.95, 0.72))
@@ -135,15 +154,18 @@ func _setup_environment_and_camera() -> void:
 	env.fog_density = 0.006
 	we.environment = env
 	add_child(we)
+	_world_env = we
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-47.0, 36.0, 0.0)
 	sun.light_energy = 1.24
 	sun.light_color = Color("ffe2b7")
-	sun.shadow_enabled = true
+	sun.shadow_enabled = GameState.high_graphics
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 58.0
+	sun.directional_shadow_max_distance = 52.0
 	add_child(sun)
+	_sun_light = sun
+	apply_graphics_settings()
 
 	var fill_light := DirectionalLight3D.new()
 	fill_light.rotation_degrees = Vector3(-35.0, -140.0, 0.0)
@@ -157,6 +179,19 @@ func _setup_environment_and_camera() -> void:
 	_camera.far = 220.0
 	add_child(_camera)
 	_camera.make_current()
+
+
+func apply_graphics_settings() -> void:
+	var enable_gfx := GameState.high_graphics and GameState.graphics_quality != "low"
+	var enable_shadows := enable_gfx and GameState.graphics_quality == "high"
+	if _sun_light != null:
+		_sun_light.shadow_enabled = enable_shadows
+	if _world_env != null and _world_env.environment != null:
+		_world_env.environment.fog_enabled = enable_gfx
+	var vp := get_viewport()
+	if vp != null:
+		vp.msaa_3d = Viewport.MSAA_2X if (enable_gfx and GameState.graphics_quality == "high") else Viewport.MSAA_DISABLED
+	GameState.apply_performance_settings()
 
 
 func _spawn_structures() -> void:
@@ -239,7 +274,7 @@ func _spawn_heroes() -> void:
 		training_dummy_active = false
 		var p := HeroUnit.new()
 		add_child(p)
-		p.setup(self, player_id, GameState.TEAM_BLUE, true, "MID", GameState.selected_summoner_id, Vector3(-12.0, 0.0, 12.0))
+		p.setup(self, player_id, GameState.TEAM_BLUE, true, "MID", GameState.selected_summoner_id, Vector3(-6.0, 0.0, 6.0))
 		_heroes.append(p)
 		_player = p
 
@@ -251,7 +286,7 @@ func _spawn_heroes() -> void:
 					break
 		var foe := HeroUnit.new()
 		add_child(foe)
-		foe.setup(self, enemy_id, GameState.TEAM_RED, false, "MID", "execute", Vector3(6.0, 0.0, -6.0))
+		foe.setup(self, enemy_id, GameState.TEAM_RED, false, "MID", "execute", Vector3(5.0, 0.0, -5.0))
 		var ai := HeroAI.new()
 		foe.add_child(ai)
 		foe.ai_controller = ai
@@ -416,6 +451,9 @@ func _setup_hud() -> void:
 	)
 	_hud.camera_lock_toggled.connect(func():
 		_cam_locked = not _cam_locked
+		_cam_manual_free = not _cam_locked
+		if _cam_locked and _player:
+			_cam_focus = _player.global_position
 	)
 	_hud.minimap_pan.connect(func(wp: Vector3):
 		_cam_locked = false
@@ -423,6 +461,8 @@ func _setup_hud() -> void:
 	)
 	_hud.minimap_move.connect(_on_minimap_move)
 	_hud.quick_signal_pressed.connect(_on_quick_signal)
+	_hud.quick_chat_selected.connect(_on_quick_chat)
+	_hud.surrender_requested.connect(surrender_match)
 	_hud.return_to_menu_requested.connect(func():
 		GameState.pending_match_config = {}
 		get_tree().paused = false
@@ -435,21 +475,29 @@ func _setup_hud() -> void:
 
 
 func _process(dt: float) -> void:
+	if _warmup_rack != null:
+		_warmup_frames -= 1
+		if _warmup_frames <= 0:
+			_cleanup_warmup_rack()
 	if match_ended:
 		return
 	match_time += dt
 
-	# 峡谷 2 / 4 / 10 / 20 分钟节奏节点
+	# 峡谷 1 / 2 / 4 / 10 / 20 分钟节奏节点
 	if not is_1v1 and not is_training:
+		if not _announced_1m and match_time >= 60.0:
+			_announced_1m = true
+			if _hud:
+				_hud.push_kill_feed("1分钟节点 · 河道之灵已于河道刷新！", Color(0.45, 0.90, 0.92))
 		if not _announced_2m and match_time >= 120.0:
 			_announced_2m = true
 			if _hud:
-				_hud.show_banner("2分钟节点 · 暴君主宰降临，原初法阵已开启！", 3.2, Color(0.45, 0.90, 1.0))
+				_hud.show_banner("2分钟节点 · 暴君与主宰降临峡谷！", 3.2, Color(0.45, 0.90, 1.0))
 			AudioSynth.play("gong", -9.0)
 		elif not _announced_4m and match_time >= 240.0:
 			_announced_4m = true
 			if _hud:
-				_hud.show_banner("4分钟节点 · 外塔前期保护解除，攻防全面升级！", 3.2, Color(1.0, 0.80, 0.35))
+				_hud.show_banner("4分钟节点 · 外塔前期保护解除，攻城车加入战局！", 3.2, Color(1.0, 0.80, 0.35))
 		elif not _announced_10m and match_time >= 600.0:
 			_announced_10m = true
 			if _hud:
@@ -482,15 +530,117 @@ func _process(dt: float) -> void:
 			_spawn_minion_wave()
 
 	_update_heal_relics(dt)
+	_update_fountain_defense(dt)
 	_update_portals(dt)
 	_update_vision_spirits(dt)
-	_update_bushes_and_visibility()
+	_vis_timer -= dt
+	if _vis_timer <= 0.0:
+		_vis_timer = 0.08
+		_update_bushes_and_visibility()
 	_update_lock_indicator()
 	_process_player_input(dt)
 	_update_ai_macro(dt)
 	_apply_unit_separation(dt)
 	_update_camera(dt)
 	_cleanup_dead_minions()
+
+
+func _exit_tree() -> void:
+	_cleanup_warmup_rack()
+
+
+func _cleanup_warmup_rack() -> void:
+	if _warmup_rack != null and is_instance_valid(_warmup_rack):
+		if _warmup_rack.get_parent() != null:
+			_warmup_rack.get_parent().remove_child(_warmup_rack)
+		_warmup_rack.queue_free()
+	_warmup_rack = null
+
+
+func _warmup_minion_assets() -> void:
+	for t_id in [GameState.TEAM_BLUE, GameState.TEAM_RED]:
+		for mk in ["melee", "ranged", "siege", "super"]:
+			var vis := HeroMeshFactory.build_minion_visual(t_id, mk)
+			vis.free()
+
+
+func _build_obstacle_cache() -> void:
+	_obs_cache.clear()
+	for obs in _obstacles:
+		var oh: Vector2 = obs["half"]
+		var rot_deg: float = float(obs.get("rot", 0.0))
+		var is_rot := absf(rot_deg) > 0.001
+		var rad := deg_to_rad(rot_deg) if is_rot else 0.0
+		var bound_r := sqrt(oh.x * oh.x + oh.y * oh.y) if is_rot else maxf(oh.x, oh.y)
+		_obs_cache.append({
+			"pos": obs["pos"],
+			"half": oh,
+			"rot": is_rot,
+			"cos_t": cos(rad) if is_rot else 1.0,
+			"sin_t": sin(rad) if is_rot else 0.0,
+			"bound_r": bound_r,
+		})
+
+
+func _precompute_bush_cache() -> void:
+	for b in _bushes:
+		var rot_deg: float = float(b.get("rot", 0.0))
+		var is_rot := absf(rot_deg) > 0.001
+		var rad := deg_to_rad(rot_deg) if is_rot else 0.0
+		var bs: Vector2 = b["size"]
+		b["is_rot"] = is_rot
+		b["cos_t"] = cos(rad) if is_rot else 1.0
+		b["sin_t"] = sin(rad) if is_rot else 0.0
+		b["bound_r"] = sqrt((bs.x * 0.5) * (bs.x * 0.5) + (bs.y * 0.5) * (bs.y * 0.5)) if is_rot else maxf(bs.x, bs.y) * 0.5
+
+
+## 在开局前2帧内用微缩可见图元预编译着色器，消除首战及第一波小兵入镜卡顿
+func _warmup_scene_shaders() -> void:
+	if OS.has_feature("headless") or DisplayServer.get_name() == "headless":
+		return
+	_cleanup_warmup_rack()
+	var rack := Node3D.new()
+	rack.name = "_ShaderWarmup"
+	rack.position = _cam_focus + Vector3(0.0, 0.25, 0.0)
+	rack.scale = Vector3.ONE * 0.025
+	add_child(rack)
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.0, 2.0)
+	var seen_mats := {}
+	var add_mat_sample := func(mat: Material) -> void:
+		if mat == null:
+			return
+		var mid := mat.get_instance_id()
+		if seen_mats.has(mid):
+			return
+		seen_mats[mid] = true
+		var mi := MeshInstance3D.new()
+		mi.mesh = quad
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rack.add_child(mi)
+
+	for m in ArtMaterials._cache.values():
+		if m is Material:
+			add_mat_sample.call(m as Material)
+	for m in HeroMeshFactory._mat_cache.values():
+		if m is Material:
+			add_mat_sample.call(m as Material)
+	for m in HeroMeshFactory._face_materials.values():
+		if m is Material:
+			add_mat_sample.call(m as Material)
+	add_mat_sample.call(Projectile._get_proj_mat(Color(0.38, 0.85, 1.0), 0.15, 0.3, 1.9, 1.0))
+	add_mat_sample.call(Projectile._get_proj_mat(Color(0.38, 0.85, 1.0), 0.20, 0.0, 1.4, 0.42))
+	add_mat_sample.call(HeroMeshFactory.make_mat(Color(0.98, 0.85, 0.35, 0.24), 0.2, 0.1, 0.9, 0.24))
+	if _player != null and _player.get("_blue_aura") is MeshInstance3D:
+		var aura_mi: MeshInstance3D = _player.get("_blue_aura")
+		add_mat_sample.call(aura_mi.material_override)
+	if _skill_indicator != null:
+		add_mat_sample.call(_skill_indicator.get("_range_mat") as Material)
+		add_mat_sample.call(_skill_indicator.get("_fill_mat") as Material)
+	_warmup_rack = rack
+	_warmup_frames = 3
 
 
 func _on_minimap_move(wp: Vector3) -> void:
@@ -503,6 +653,8 @@ func _on_minimap_move(wp: Vector3) -> void:
 	_move_target = resolved
 	_move_path = find_nav_path(_player.global_position, resolved)
 	_has_move_target = true
+	if not _cam_manual_free:
+		_cam_locked = true
 	SkillVFX.spawn_ring(self, resolved, 0.95, Color(0.35, 0.92, 0.55), 0.25, 0.2)
 
 
@@ -650,10 +802,13 @@ func _unhandled_input(event: InputEvent) -> void:
 						_player.use_daqiao_gate()
 				KEY_Y:
 					_cam_locked = not _cam_locked
+					_cam_manual_free = not _cam_locked
 					if _cam_locked and _player:
 						_cam_focus = _player.global_position
 				KEY_V:
 					if _player and not _hud.is_modal_open():
+						_cam_manual_free = false
+						_cam_locked = true
 						_cam_focus = _player.global_position
 				KEY_F1:
 					if not _hud.is_modal_open():
@@ -719,6 +874,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_mid_dragging = mb.pressed
 			if _mid_dragging:
 				_cam_locked = false
+				_cam_manual_free = true
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			if _aiming_slot >= 0:
 				_cancel_aim()
@@ -747,13 +903,18 @@ func _handle_world_click(screen_pos: Vector2, is_right: bool) -> void:
 	var clicked_enemy := _find_enemy_under_cursor(screen_pos, wp)
 	if clicked_enemy != null:
 		_inspect_target = clicked_enemy
-	if is_right and clicked_enemy != null:
+		_locked_target = clicked_enemy
 		_attack_target = clicked_enemy
 		_attack_nav_path.clear()
 		_attack_nav_timer = 0.0
 		_has_move_target = false
+		if not _cam_manual_free:
+			_cam_locked = true
 		_player.cancel_recall()
 		SkillVFX.spawn_ring(self, clicked_enemy.global_position, 1.4, Color(1.0, 0.35, 0.30), 0.25)
+		var click_d := Vector2(clicked_enemy.global_position.x - _player.global_position.x, clicked_enemy.global_position.z - _player.global_position.z).length()
+		if click_d <= _player.attack_range + clicked_enemy.unit_radius * 0.55:
+			_player.perform_basic_attack(clicked_enemy)
 		return
 
 	_attack_target = null
@@ -761,6 +922,8 @@ func _handle_world_click(screen_pos: Vector2, is_right: bool) -> void:
 	_move_target = resolve_unit_position(wp, _player.unit_radius, false)
 	_move_path = find_nav_path(_player.global_position, _move_target)
 	_has_move_target = true
+	if not _cam_manual_free:
+		_cam_locked = true
 	_player.cancel_recall()
 	SkillVFX.spawn_ring(self, _move_target, 0.9, Color(0.35, 0.92, 0.55), 0.24, 0.2)
 
@@ -800,6 +963,8 @@ func _process_player_input(dt: float) -> void:
 		_has_move_target = false
 		_attack_target = null
 		_attack_nav_path.clear()
+		if not _cam_manual_free:
+			_cam_locked = true
 		_player.cancel_recall()
 		_player.move_in_dir(move_vec, dt)
 		return
@@ -810,9 +975,11 @@ func _process_player_input(dt: float) -> void:
 			_attack_nav_path.clear()
 			if GameState.auto_attack_enabled:
 				var next_auto := _find_best_player_aa_target("smart")
-				if next_auto != null and _player.global_position.distance_to(next_auto.global_position) <= _player.attack_range + next_auto.unit_radius * 0.8:
-					_attack_target = next_auto
-					return
+				if next_auto != null:
+					var nd := Vector2(next_auto.global_position.x - _player.global_position.x, next_auto.global_position.z - _player.global_position.z).length()
+					if nd <= _player.attack_range + next_auto.unit_radius * 0.8:
+						_attack_target = next_auto
+						return
 			_player.walk_speed_norm = 0.0
 		else:
 			_player.cancel_recall()
@@ -872,7 +1039,7 @@ func _player_smart_attack(filter: String) -> void:
 func _find_best_player_aa_target(filter: String) -> UnitBase:
 	if filter == "smart" and _locked_target != null and is_instance_valid(_locked_target) and _locked_target.alive and _locked_target.is_visible_to(_player.team):
 		var ld := Vector2(_locked_target.global_position.x - _player.global_position.x, _locked_target.global_position.z - _player.global_position.z).length()
-		if ld <= _player.attack_range + _locked_target.unit_radius + 4.5:
+		if ld <= _player.attack_range + _locked_target.unit_radius * 0.55:
 			return _locked_target
 
 	var search_r := _player.attack_range + 5.0
@@ -931,11 +1098,16 @@ func _begin_aim(slot: int, from_hud: bool = false) -> void:
 func _release_aim(slot: int) -> void:
 	if _aiming_slot != slot:
 		return
+	var cancelled_by_zone := _hud != null and _hud.is_cursor_in_cancel_zone()
 	_aiming_slot = -1
 	_aim_from_hud = false
 	_skill_indicator.hide_indicator()
 	if _hud:
 		_hud.set_aim_hint(false)
+	if cancelled_by_zone:
+		if _player != null and _hud != null:
+			_hud.show_floating_text(_player.global_position + Vector3(0, 2.2, 0), "已取消施法", Color(0.85, 0.88, 0.92), 1.0)
+		return
 	if _player == null or not _player.can_cast_skill(slot):
 		return
 	var sk: Dictionary = _player.hero_def["skills"][slot]
@@ -1043,7 +1215,8 @@ func _update_camera(dt: float) -> void:
 	if _camera == null:
 		return
 	if _cam_locked and _player != null:
-		_cam_focus = _cam_focus.lerp(_player.global_position, clampf(dt * 12.0, 0.0, 1.0))
+		var smooth := 1.0 - exp(-18.0 * minf(dt, 0.1))
+		_cam_focus = _cam_focus.lerp(_player.global_position, smooth)
 	elif _has_mouse_moved and not _mid_dragging and _hud and not _hud.is_modal_open():
 		var vp := get_viewport()
 		var vp_rect := vp.get_visible_rect()
@@ -1099,7 +1272,7 @@ func _spawn_minion_wave() -> void:
 			rev_wps.append(wps[i])
 
 		var kinds: Array[String] = ["melee", "melee", "ranged"]
-		if _wave_count % 3 == 0:
+		if _wave_count % 3 == 0 and (match_time >= 240.0 or is_1v1 or is_training):
 			kinds.append("siege")
 
 		var blue_kinds: Array[String] = []
@@ -1188,21 +1361,29 @@ func _update_bushes_and_visibility() -> void:
 			blue_buf.append(Vector3(spos.x, spos.z, r2))
 		else:
 			red_buf.append(Vector3(spos.x, spos.z, r2))
-	_team_vision_sources[GameState.TEAM_BLUE] = blue_buf
-	_team_vision_sources[GameState.TEAM_RED] = red_buf
 
 	for b_idx in _bushes.size():
 		var b: Dictionary = _bushes[b_idx]
 		var bp: Vector3 = b["pos"]
 		var bs: Vector2 = b["size"]
+		var is_rot: bool = bool(b.get("is_rot", false))
+		var cos_t: float = float(b.get("cos_t", 1.0))
+		var sin_t: float = float(b.get("sin_t", 0.0))
+		var b_lim: float = float(b.get("bound_r", maxf(bs.x, bs.y) * 0.5)) + 1.5
 		var mat: StandardMaterial3D = b["mat"]
 		var blue_inside := false
 		for h in _heroes:
 			if h.alive and h.team == GameState.TEAM_BLUE:
-				if absf(h.global_position.x - bp.x) <= bs.x * 0.5 + 1.5 and absf(h.global_position.z - bp.z) <= bs.y * 0.5 + 1.5:
+				var hdx := h.global_position.x - bp.x
+				var hdz := h.global_position.z - bp.z
+				if absf(hdx) > b_lim or absf(hdz) > b_lim:
+					continue
+				if _in_cached_rect(hdx, hdz, bs.x * 0.5 + 1.5, bs.y * 0.5 + 1.5, is_rot, cos_t, sin_t):
 					blue_inside = true
 					break
-		mat.albedo_color.a = 0.36 if blue_inside else 0.92
+		var target_a := 0.36 if blue_inside else 0.92
+		if absf(mat.albedo_color.a - target_a) > 0.01:
+			mat.albedo_color.a = target_a
 
 	for h in _heroes:
 		if not h.alive:
@@ -1213,20 +1394,30 @@ func _update_bushes_and_visibility() -> void:
 			var b: Dictionary = _bushes[b_idx]
 			var bp: Vector3 = b["pos"]
 			var bs: Vector2 = b["size"]
-			if absf(h.global_position.x - bp.x) <= bs.x * 0.5 and absf(h.global_position.z - bp.z) <= bs.y * 0.5:
+			var hdx := h.global_position.x - bp.x
+			var hdz := h.global_position.z - bp.z
+			var b_lim: float = float(b.get("bound_r", maxf(bs.x, bs.y) * 0.5))
+			if absf(hdx) > b_lim or absf(hdz) > b_lim:
+				continue
+			if _in_cached_rect(hdx, hdz, bs.x * 0.5, bs.y * 0.5, bool(b.get("is_rot", false)), float(b.get("cos_t", 1.0)), float(b.get("sin_t", 0.0))):
 				h.is_in_bush = true
 				h.current_bush_idx = b_idx
 				break
-		h.visible = h.is_visible_to(GameState.TEAM_BLUE)
+		var hv := h.is_visible_to(GameState.TEAM_BLUE)
+		if h.visible != hv:
+			h.visible = hv
 	for mn in _minions:
 		if mn.alive:
-			mn.visible = mn.is_visible_to(GameState.TEAM_BLUE)
+			var mv := mn.is_visible_to(GameState.TEAM_BLUE)
+			if mn.visible != mv:
+				mn.visible = mv
 
 
 func has_team_vision(viewer_team: int, world_pos: Vector3) -> bool:
-	var sources: Array = _team_vision_sources.get(viewer_team, [])
-	for v in sources:
-		var s: Vector3 = v
+	if viewer_team == GameState.TEAM_NEUTRAL:
+		return true
+	var sources: Array[Vector3] = _blue_vision_buf if viewer_team == GameState.TEAM_BLUE else _red_vision_buf
+	for s in sources:
 		var dx := world_pos.x - s.x
 		var dz := world_pos.z - s.y
 		if dx * dx + dz * dz <= s.z:
@@ -1235,6 +1426,8 @@ func has_team_vision(viewer_team: int, world_pos: Vector3) -> bool:
 
 
 func _update_portals(dt: float) -> void:
+	for h in _heroes:
+		h.portal_progress = 0.0
 	if _portals.size() < 2:
 		return
 	var active := match_time >= 120.0 or is_training
@@ -1256,8 +1449,10 @@ func _update_portals(dt: float) -> void:
 			if d2 <= 4.4:
 				var acc := float(stand_map.get(h, 0.0)) + dt
 				stand_map[h] = acc
+				h.portal_progress = acc
 				if acc >= 1.5:
 					stand_map.erase(h)
+					h.portal_progress = 0.0
 					h.portal_cd = 45.0
 					SkillVFX.spawn_pillar(self, h.global_position, 1.2, 4.2, Color(0.35, 0.92, 1.0), 0.45)
 					h.global_position = resolve_unit_position(other_pos + Vector3(1.5, 0.0, 1.5), h.unit_radius, false)
@@ -1353,6 +1548,27 @@ func _cleanup_dead_minions() -> void:
 		i -= 1
 
 
+func _in_cached_rect(dx: float, dz: float, hx: float, hz: float, is_rot: bool, cos_t: float, sin_t: float) -> bool:
+	if not is_rot:
+		return absf(dx) <= hx and absf(dz) <= hz
+	var lx := dx * cos_t - dz * sin_t
+	var lz := dx * sin_t + dz * cos_t
+	return absf(lx) <= hx and absf(lz) <= hz
+
+
+func _in_oriented_rect(px: float, pz: float, center: Vector3, hx: float, hz: float, rot_deg: float) -> bool:
+	var dx := px - center.x
+	var dz := pz - center.z
+	if absf(rot_deg) <= 0.001:
+		return absf(dx) <= hx and absf(dz) <= hz
+	var rad := deg_to_rad(rot_deg)
+	var cos_t := cos(rad)
+	var sin_t := sin(rad)
+	var lx := dx * cos_t - dz * sin_t
+	var lz := dx * sin_t + dz * cos_t
+	return absf(lx) <= hx and absf(lz) <= hz
+
+
 func resolve_unit_position(pos: Vector3, radius: float, ignore_obstacles: bool) -> Vector3:
 	var hx: float = float(map_config["half_x"]) - radius - 0.3
 	var hz: float = float(map_config["half_z"]) - radius - 0.3
@@ -1360,20 +1576,41 @@ func resolve_unit_position(pos: Vector3, radius: float, ignore_obstacles: bool) 
 	var z := clampf(pos.z, -hz, hz)
 
 	if not ignore_obstacles:
-		for obs in _obstacles:
-			var op: Vector3 = obs["pos"]
-			var oh: Vector2 = obs["half"]
-			var ex: float = oh.x + radius
-			var ez: float = oh.y + radius
-			var dx := x - op.x
-			var dz := z - op.z
-			if absf(dx) < ex and absf(dz) < ez:
-				var px := ex - absf(dx)
-				var pz := ez - absf(dz)
-				if px < pz:
-					x += px if dx >= 0.0 else -px
+		for _pass in 2:
+			for obs in _obs_cache:
+				var op: Vector3 = obs["pos"]
+				var br: float = float(obs["bound_r"]) + radius
+				var dx := x - op.x
+				if absf(dx) >= br:
+					continue
+				var dz := z - op.z
+				if absf(dz) >= br:
+					continue
+				var oh: Vector2 = obs["half"]
+				var ex: float = oh.x + radius
+				var ez: float = oh.y + radius
+				if not bool(obs["rot"]):
+					if absf(dx) < ex and absf(dz) < ez:
+						var px := ex - absf(dx)
+						var pz := ez - absf(dz)
+						if px < pz:
+							x += px if dx >= 0.0 else -px
+						else:
+							z += pz if dz >= 0.0 else -pz
 				else:
-					z += pz if dz >= 0.0 else -pz
+					var cos_t: float = float(obs["cos_t"])
+					var sin_t: float = float(obs["sin_t"])
+					var lx := dx * cos_t - dz * sin_t
+					var lz := dx * sin_t + dz * cos_t
+					if absf(lx) < ex and absf(lz) < ez:
+						var px := ex - absf(lx)
+						var pz := ez - absf(lz)
+						if px < pz:
+							lx += px if lx >= 0.0 else -px
+						else:
+							lz += pz if lz >= 0.0 else -pz
+						x = op.x + lx * cos_t + lz * sin_t
+						z = op.z - lx * sin_t + lz * cos_t
 		for tw in _towers:
 			if not is_instance_valid(tw) or not tw.alive:
 				continue
@@ -1381,13 +1618,14 @@ func resolve_unit_position(pos: Vector3, radius: float, ignore_obstacles: bool) 
 			var min_r := ped_r + radius
 			var tdx := x - tw.global_position.x
 			var tdz := z - tw.global_position.z
-			var td2 := tdx * tdx + tdz * tdz
-			if td2 < min_r * min_r:
-				var td := sqrt(td2)
-				var nx := tdx / td if td > 0.001 else 1.0
-				var nz := tdz / td if td > 0.001 else 0.0
-				x = tw.global_position.x + nx * min_r
-				z = tw.global_position.z + nz * min_r
+			if absf(tdx) < min_r and absf(tdz) < min_r:
+				var td2 := tdx * tdx + tdz * tdz
+				if td2 < min_r * min_r:
+					var td := sqrt(td2)
+					var nx := tdx / td if td > 0.001 else 1.0
+					var nz := tdz / td if td > 0.001 else 0.0
+					x = tw.global_position.x + nx * min_r
+					z = tw.global_position.z + nz * min_r
 
 	x = clampf(x, -hx, hx)
 	z = clampf(z, -hz, hz)
@@ -1407,7 +1645,7 @@ func get_units_in_radius(center: Vector3, radius: float, viewer_team: int, enemi
 		var dx := h.global_position.x - center.x
 		var dz := h.global_position.z - center.z
 		var rr := radius + h.unit_radius
-		if dx * dx + dz * dz <= rr * rr:
+		if absf(dx) <= rr and absf(dz) <= rr and dx * dx + dz * dz <= rr * rr:
 			res.append(h)
 
 	if heroes_only:
@@ -1423,7 +1661,7 @@ func get_units_in_radius(center: Vector3, radius: float, viewer_team: int, enemi
 		var dx := m.global_position.x - center.x
 		var dz := m.global_position.z - center.z
 		var rr := radius + m.unit_radius
-		if dx * dx + dz * dz <= rr * rr:
+		if absf(dx) <= rr and absf(dz) <= rr and dx * dx + dz * dz <= rr * rr:
 			res.append(m)
 
 	if enemies_only:
@@ -1433,7 +1671,7 @@ func get_units_in_radius(center: Vector3, radius: float, viewer_team: int, enemi
 			var dx := jb.global_position.x - center.x
 			var dz := jb.global_position.z - center.z
 			var rr := radius + jb.unit_radius
-			if dx * dx + dz * dz <= rr * rr:
+			if absf(dx) <= rr and absf(dz) <= rr and dx * dx + dz * dz <= rr * rr:
 				res.append(jb)
 
 		for tw in _towers:
@@ -1442,7 +1680,7 @@ func get_units_in_radius(center: Vector3, radius: float, viewer_team: int, enemi
 			var dx := tw.global_position.x - center.x
 			var dz := tw.global_position.z - center.z
 			var rr := radius + tw.unit_radius
-			if dx * dx + dz * dz <= rr * rr:
+			if absf(dx) <= rr and absf(dz) <= rr and dx * dx + dz * dz <= rr * rr:
 				res.append(tw)
 
 	return res
@@ -1483,7 +1721,7 @@ func _find_enemy_under_cursor(screen_pos: Vector2, ground_wp: Vector3) -> UnitBa
 				best = u
 	if best != null:
 		return best
-	return _find_enemy_near_point(ground_wp, 1.65)
+	return _find_enemy_near_point(ground_wp, 1.05)
 
 
 func _ray_to_vertical_segment_dist(ray_o: Vector3, ray_d: Vector3, base: Vector3, height: float) -> float:
@@ -1572,7 +1810,7 @@ func get_jungle_camp_for_ai(hero: HeroUnit) -> JungleMonster:
 		if not jb.alive or jb.is_boss():
 			continue
 		var d := Vector2(jb.global_position.x - hero.global_position.x, jb.global_position.z - hero.global_position.z).length()
-		var diag := jb.global_position.x + jb.global_position.z
+		var diag := jb.global_position.x - jb.global_position.z
 		var is_own := (diag < 2.0) if hero.team == GameState.TEAM_BLUE else (diag > -2.0)
 		if jb.kind == "river_spirit":
 			is_own = d < 18.0
@@ -1605,7 +1843,7 @@ func get_nearest_heal_relic(pos: Vector3, p_team: int, max_dist: float = 14.0) -
 		if float(r.get("cooldown", 0.0)) > 0.0:
 			continue
 		var rp: Vector3 = r["pos"]
-		var on_safe_side := (rp.x < 1.0 if p_team == GameState.TEAM_BLUE else rp.x > -1.0) if is_1v1 else ((rp.x + rp.z < 2.0) if p_team == GameState.TEAM_BLUE else (rp.x + rp.z > -2.0))
+		var on_safe_side := (rp.x < 1.0 if p_team == GameState.TEAM_BLUE else rp.x > -1.0) if is_1v1 else ((rp.x - rp.z < 2.0) if p_team == GameState.TEAM_BLUE else (rp.x - rp.z > -2.0))
 		if not on_safe_side:
 			continue
 		var d := Vector2(rp.x - pos.x, rp.z - pos.z).length()
@@ -1684,15 +1922,25 @@ func _apply_unit_separation(dt: float) -> void:
 				a.translate_planar(Vector3(-nx * push, 0.0, -nz * push))
 				b.translate_planar(Vector3(nx * push, 0.0, nz * push))
 
-	# 小兵间局部软排斥（按X轴扫掠剪枝，避免三路大波兵线O(N^2)全量配对）
-	var alive_minions: Array[MinionUnit] = []
+	# 小兵间局部软排斥（每2帧运行一次 + 复用缓冲，降低CPU占用）
+	_sep_minion_frame = (_sep_minion_frame + 1) & 1
+	if _sep_minion_frame != 0:
+		return
+	var m_step := clampf(dt * 16.0, 0.08, 0.65)
+	var alive_minions := _alive_minion_buf
+	alive_minions.clear()
 	for m in _minions:
 		if is_instance_valid(m) and m.alive:
 			alive_minions.append(m)
-	alive_minions.sort_custom(func(a: MinionUnit, b: MinionUnit) -> bool:
-		return a.global_position.x < b.global_position.x
-	)
 	var mc := alive_minions.size()
+	for k in range(1, mc):
+		var key_m := alive_minions[k]
+		var kx := key_m.global_position.x
+		var p := k - 1
+		while p >= 0 and alive_minions[p].global_position.x > kx:
+			alive_minions[p + 1] = alive_minions[p]
+			p -= 1
+		alive_minions[p + 1] = key_m
 	for i in mc:
 		var a := alive_minions[i]
 		for j in range(i + 1, mc):
@@ -1707,7 +1955,7 @@ func _apply_unit_separation(dt: float) -> void:
 			var d2 := dx * dx + dz * dz
 			if d2 < min_d * min_d:
 				var d := sqrt(d2)
-				var push := (min_d - d) * 0.45 * step
+				var push := (min_d - d) * 0.45 * m_step
 				var nx := dx / d if d > 0.001 else 0.707
 				var nz := dz / d if d > 0.001 else 0.707
 				a.translate_planar(Vector3(-nx * push, 0.0, -nz * push))
@@ -1719,7 +1967,8 @@ func on_boss_respawned(boss: JungleMonster) -> void:
 	if boss == null or not is_instance_valid(boss) or _hud == null or match_ended:
 		return
 	var is_ov := boss.kind == "boss_overlord"
-	var col := Color(0.82, 0.48, 1.0) if is_ov else Color(1.0, 0.78, 0.25)
+	var is_storm := boss.kind == "boss_storm"
+	var col := Color(0.42, 0.94, 1.0) if is_storm else (Color(0.82, 0.48, 1.0) if is_ov else Color(1.0, 0.78, 0.25))
 	var msg := "【%s】已重新降临峡谷！" % boss.unit_name
 	_hud.push_kill_feed(msg, col)
 	_hud.add_minimap_ping(boss.global_position, col)
@@ -1751,12 +2000,18 @@ func on_unit_damaged(victim: UnitBase, attacker: UnitBase, amount: float, dmg_ty
 		var tw_hit := victim as TowerUnit
 		if tw_hit.team == GameState.TEAM_BLUE:
 			var last_t: float = float(_tower_alert_cd.get(victim, -99.0))
-			if match_time - last_t >= 12.0:
+			var alert_cd := 6.0 if tw_hit.tier == 3 else 12.0
+			if match_time - last_t >= alert_cd:
 				_tower_alert_cd[victim] = match_time
+				var is_crystal := tw_hit.tier == 3
+				var msg := "警告！我方水晶正在遭受攻击！" if is_crystal else ("我方%s正在遭受攻击！" % victim.unit_name)
+				var alert_col := Color(1.0, 0.22, 0.20) if is_crystal else Color(1.0, 0.45, 0.32)
 				if _hud:
-					_hud.add_minimap_ping(victim.global_position, Color(1.0, 0.28, 0.25))
-					_hud.push_kill_feed("我方%s正在遭受攻击！" % victim.unit_name, Color(1.0, 0.45, 0.32))
-				AudioSynth.play("ping", -11.0)
+					_hud.add_minimap_ping(victim.global_position, Color(1.0, 0.22, 0.20) if is_crystal else Color(1.0, 0.28, 0.25))
+					_hud.push_kill_feed(msg, alert_col)
+					if is_crystal:
+						_hud.show_banner("我方水晶正在遭受攻击！", 2.2, Color(1.0, 0.30, 0.26))
+				AudioSynth.play("ping", -7.0 if is_crystal else -11.0)
 		if tw_hit.tier >= 2:
 			var defenders := 0
 			for h in _heroes:
@@ -1864,12 +2119,14 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 				_red_destroyed_tier2[tw.lane] = true
 			_spawn_vision_spirit(tw.team, tw.global_position)
 		var reward_team := GameState.TEAM_RED if tw.team == GameState.TEAM_BLUE else GameState.TEAM_BLUE
+		var tower_gold := 180 if tw.tier == 2 else 120
 		for h in _heroes:
 			if h.team == reward_team:
-				h.gain_gold(140)
+				h.gain_gold(tower_gold)
 		var tag_col := Color(0.38, 0.85, 1.0) if reward_team == GameState.TEAM_BLUE else Color(1.0, 0.42, 0.35)
-		_hud.show_banner("%s 已被摧毁！" % tw.unit_name, 2.8, tag_col)
-		_hud.push_kill_feed("%s 已被摧毁" % tw.unit_name, tag_col)
+		var extra_msg := "（高地破防 · 超级兵出击 · 全队+%d金）" % tower_gold if tw.tier == 2 else "（全队+%d金）" % tower_gold
+		_hud.show_banner("%s 已被摧毁%s！" % [tw.unit_name, extra_msg], 2.9, tag_col)
+		_hud.push_kill_feed("%s 已被摧毁%s" % [tw.unit_name, extra_msg], tag_col)
 	elif victim.is_hero():
 		var vh := victim as HeroUnit
 		var credited_killer: Node3D = killer
@@ -1901,7 +2158,9 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		var k_team_tag := ""
 		if credited_killer is UnitBase:
 			k_team_tag = "[我方]" if (credited_killer as UnitBase).team == GameState.TEAM_BLUE else "[敌方]"
-		var k_name: String = (k_team_tag + (credited_killer as UnitBase).unit_name) if credited_killer is UnitBase else "防御塔"
+		var enemy_fp_v: Vector3 = map_config["red_fountain"] if vh.team == GameState.TEAM_BLUE else map_config["blue_fountain"]
+		var in_enemy_fp := Vector2(vh.global_position.x - enemy_fp_v.x, vh.global_position.z - enemy_fp_v.z).length_squared() <= 45.0
+		var k_name: String = (k_team_tag + (credited_killer as UnitBase).unit_name) if credited_killer is UnitBase else ("高地泉水" if in_enemy_fp else "防御塔")
 		if killer != null and not (killer is HeroUnit) and killer_hero != null and killer is UnitBase:
 			k_name = "%s (协同%s)" % [k_name, (killer as UnitBase).unit_name]
 		var v_team_tag := "[敌方]" if vh.team == GameState.TEAM_RED else "[我方]"
@@ -1911,7 +2170,10 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 
 		if not first_blood_done and killer_hero != null:
 			first_blood_done = true
-			_hud.show_banner("第一滴血！ %s 斩获首杀！" % killer_hero.unit_name, 3.0, Color(1.0, 0.85, 0.25))
+			killer_hero.gain_gold(100)
+			_hud.show_banner("第一滴血！ %s 斩获首杀 (+100金)！" % killer_hero.unit_name, 3.0, Color(1.0, 0.85, 0.25))
+			if killer_hero == _player:
+				spawn_floating_text(vh.global_position + Vector3(0, 3.1, 0), "+100 一血赏金!", Color(1.0, 0.92, 0.30), 1.35)
 			AudioSynth.play("kill", -5.0)
 		elif killer_hero != null and killer_hero.multi_kill_count >= 2:
 			var multi_names := {2: "二连击破！", 3: "三连决胜！", 4: "四连超凡！", 5: "五连绝世！"}
@@ -1929,6 +2191,21 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		if killer_hero == _player:
 			_player_best_multi = maxi(_player_best_multi, killer_hero.multi_kill_count)
 			spawn_floating_text(vh.global_position + Vector3(0, 2.7, 0), "+击败赏金!", Color(1.0, 0.88, 0.25), 1.3)
+		if not is_training:
+			var team_total := 0
+			var team_alive := 0
+			for h in _heroes:
+				if h.team == vh.team:
+					team_total += 1
+					if h.alive:
+						team_alive += 1
+			if team_total >= 2 and team_alive == 0:
+				var ace_col := Color(0.45, 0.96, 0.65) if vh.team == GameState.TEAM_RED else Color(1.0, 0.35, 0.32)
+				var ace_msg := "★ 团灭 (ACE)！敌军全军覆没，把握推进时机！" if vh.team == GameState.TEAM_RED else "★ 团灭 (ACE)！我方全军覆没！"
+				_hud.push_kill_feed(ace_msg, ace_col)
+				if killer_hero == null or killer_hero.multi_kill_count < 3:
+					_hud.show_banner("团灭！敌军全军覆没！" if vh.team == GameState.TEAM_RED else "团灭！我方全军覆没！", 3.2, ace_col)
+				AudioSynth.play("gong", -6.0)
 
 
 func _end_match(blue_won: bool) -> void:
@@ -2081,10 +2358,59 @@ func send_signal_at_pos(sig_type: String, pos: Vector3) -> void:
 	SkillVFX.spawn_ring(self, pos, 2.8, col, 0.45)
 	AudioSynth.play("ping", -6.0)
 	if sig_type == "attack" or sig_type == "rally" or sig_type == "dragon":
+		var candidates: Array[Dictionary] = []
 		for h in _heroes:
-			if h != _player and h.team == _player.team and h.alive and h.ai_controller != null:
-				if h.global_position.distance_to(pos) <= 34.0:
-					h.ai_controller.call("set_rally", pos, 6.0)
+			if h != _player and h.team == _player.team and h.alive and h.ai_controller != null and h.hp > h.max_hp * 0.30:
+				var dist := h.global_position.distance_to(pos)
+				if dist <= 62.0:
+					var prio := dist - (40.0 if (sig_type == "dragon" and h.assigned_lane == "JUNGLE") else 0.0)
+					candidates.append({"hero": h, "score": prio})
+		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) < float(b["score"]))
+		var dur := 7.5 if sig_type == "dragon" else 6.0
+		for i in mini(2, candidates.size()):
+			var ally: HeroUnit = candidates[i]["hero"]
+			ally.ai_controller.call("set_rally", pos, dur)
+
+
+func _on_quick_chat(msg: String, tag: String) -> void:
+	if _player == null or match_ended:
+		return
+	if _hud:
+		_hud.push_kill_feed("[队伍] %s：%s" % [_player.unit_name, msg], Color(0.55, 0.96, 0.84))
+	AudioSynth.play("ui_click", -7.0)
+	spawn_floating_text(_player.global_position + Vector3(0, 2.7, 0), msg, Color(0.55, 0.96, 0.84), 1.35)
+	if tag == "gather" or tag == "assist":
+		for h in _heroes:
+			if h != _player and h.team == _player.team and h.alive and h.ai_controller != null and h.hp > h.max_hp * 0.35:
+				if h.global_position.distance_to(_player.global_position) <= 62.0:
+					h.ai_controller.call("set_rally", _player.global_position, 5.5)
+	elif tag == "push":
+		var best_tw: TowerUnit = null
+		var best_d := 99999.0
+		for tw in _towers:
+			if tw.alive and tw.team != _player.team:
+				var d := tw.global_position.distance_to(_player.global_position)
+				if d < best_d:
+					best_d = d
+					best_tw = tw
+		if best_tw != null:
+			var count := 0
+			for h in _heroes:
+				if h != _player and h.team == _player.team and h.alive and h.ai_controller != null and h.hp > h.max_hp * 0.45:
+					if h.global_position.distance_to(best_tw.global_position) <= 64.0:
+						h.ai_controller.call("set_rally", best_tw.global_position, 6.0)
+						count += 1
+						if count >= 2:
+							break
+
+
+func surrender_match() -> void:
+	if match_ended or is_training:
+		return
+	if _hud:
+		_hud.show_banner("我方发起投降 · 本局对战结束", 2.4, Color(1.0, 0.45, 0.38))
+		_hud.push_kill_feed("我方发起投降，水晶认输结算。", Color(1.0, 0.45, 0.38))
+	_end_match(false)
 
 
 func find_nav_path(from_pos: Vector3, to_pos: Vector3) -> Array[Vector3]:
@@ -2099,6 +2425,27 @@ func get_map_bounds() -> Rect2:
 
 func get_fountain_pos(p_team: int) -> Vector3:
 	return map_config["blue_fountain"] if p_team == GameState.TEAM_BLUE else map_config["red_fountain"]
+
+
+func _update_fountain_defense(dt: float) -> void:
+	if is_training:
+		return
+	_fountain_tick -= dt
+	if _fountain_tick > 0.0:
+		return
+	_fountain_tick = 0.4
+	var blue_fp: Vector3 = map_config["blue_fountain"]
+	var red_fp: Vector3 = map_config["red_fountain"]
+	for h in _heroes:
+		if not h.alive:
+			continue
+		var enemy_fp: Vector3 = red_fp if h.team == GameState.TEAM_BLUE else blue_fp
+		var d2 := Vector2(h.global_position.x - enemy_fp.x, h.global_position.z - enemy_fp.z).length_squared()
+		if d2 <= 38.44:
+			SkillVFX.spawn_impact(self, h.global_position + Vector3.UP * 1.4, Vector3.UP, 1.3, "true", true)
+			h.take_damage(null, 1200.0, "true", false, "fountain")
+			if h == _player:
+				spawn_floating_text(h.global_position + Vector3(0, 2.4, 0), "敌方泉水激光制裁!", Color(1.0, 0.35, 0.32), 1.2)
 
 
 func is_in_fountain(u: UnitBase) -> bool:

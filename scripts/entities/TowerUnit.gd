@@ -16,6 +16,8 @@ var _scan_timer: float = 0.0
 var _lock_beam: MeshInstance3D = null
 var _lock_mat: StandardMaterial3D = null
 var _was_targeting_player: bool = false
+var _last_range_col: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _last_lock_kind: int = -1
 
 
 func setup(p_arena: Node3D, p_team: int, p_lane: String, p_tier: int, p_name: String, pos: Vector3, is_1v1: bool = false) -> void:
@@ -173,12 +175,15 @@ func _update_lock_beam() -> void:
 	_lock_beam.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	_lock_beam.scale = Vector3(1.0, dist, 1.0)
 	if _lock_mat:
-		if current_target.is_hero():
-			_lock_mat.albedo_color = Color(1.0, 0.20, 0.18, 0.78)
-			_lock_mat.emission = Color(1.0, 0.20, 0.18)
-		else:
-			_lock_mat.albedo_color = Color(0.28, 0.72, 1.0, 0.45) if team == GameState.TEAM_BLUE else Color(1.0, 0.65, 0.22, 0.48)
-			_lock_mat.emission = _lock_mat.albedo_color
+		var lock_kind := 2 if current_target.is_hero() else (0 if team == GameState.TEAM_BLUE else 1)
+		if lock_kind != _last_lock_kind:
+			_last_lock_kind = lock_kind
+			if lock_kind == 2:
+				_lock_mat.albedo_color = Color(1.0, 0.20, 0.18, 0.78)
+				_lock_mat.emission = Color(1.0, 0.20, 0.18)
+			else:
+				_lock_mat.albedo_color = Color(0.28, 0.72, 1.0, 0.45) if team == GameState.TEAM_BLUE else Color(1.0, 0.65, 0.22, 0.48)
+				_lock_mat.emission = _lock_mat.albedo_color
 
 
 func _update_protection_and_target() -> void:
@@ -225,8 +230,11 @@ func _update_range_ring_color() -> void:
 		return
 	var player: UnitBase = arena.get_player_hero() if arena.has_method("get_player_hero") else null
 	if team == GameState.TEAM_BLUE:
-		_range_mat.albedo_color = Color(0.22, 0.65, 1.0, 0.22)
-		_range_mat.emission = Color(0.22, 0.65, 1.0)
+		var blue_c := Color(0.22, 0.65, 1.0, 0.22)
+		if not _last_range_col.is_equal_approx(blue_c):
+			_last_range_col = blue_c
+			_range_mat.albedo_color = blue_c
+			_range_mat.emission = Color(0.22, 0.65, 1.0)
 		return
 
 	var col := Color(0.75, 0.55, 0.25, 0.25)
@@ -242,8 +250,10 @@ func _update_range_ring_color() -> void:
 		if arena and arena.has_method("play_battle_sfx"):
 			arena.call("play_battle_sfx", "ping", global_position, -9.0, 0.02, 0.8)
 	_was_targeting_player = targeting_player
-	_range_mat.albedo_color = col
-	_range_mat.emission = Color(col.r, col.g, col.b)
+	if not _last_range_col.is_equal_approx(col):
+		_last_range_col = col
+		_range_mat.albedo_color = col
+		_range_mat.emission = Color(col.r, col.g, col.b)
 
 
 func _fire_tower_shot(target: UnitBase) -> void:
@@ -260,8 +270,7 @@ func _fire_tower_shot(target: UnitBase) -> void:
 	var col := Color(0.30, 0.78, 1.0) if team == GameState.TEAM_BLUE else Color(1.0, 0.30, 0.24)
 	var muzzle_pos := global_position + Vector3(0.0, 4.1 if tier < 3 else 3.2, 0.0)
 	SkillVFX.spawn_burst_orb(arena, muzzle_pos, 0.55, col, 0.18)
-	var proj := Projectile.new()
-	arena.add_child(proj)
+	var proj := Projectile.acquire(arena)
 	proj.setup_targeted(arena, self, target, dmg, "physical", 22.0, col, 0.38, false, "tower")
 	proj.global_position = muzzle_pos
 	if arena and arena.has_method("play_battle_sfx"):

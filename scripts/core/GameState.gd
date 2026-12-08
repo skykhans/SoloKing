@@ -7,6 +7,8 @@ const TEAM_RED := 1
 const TEAM_NEUTRAL := 2
 
 const SAVE_PATH := "user://save_data.json"
+const FPS_OPTIONS := [60, 90, 120, 0, 30]
+const GFX_ORDER := ["high", "medium", "low"]
 
 const AI_DIFFICULTY_ORDER: Array[String] = ["easy", "normal", "hard", "master"]
 const AI_DIFFICULTIES: Dictionary = {
@@ -83,14 +85,20 @@ var auto_attack_enabled: bool = true
 var show_fog_of_war: bool = true
 var camera_shake_enabled: bool = true
 var hero_portrait_lock_enabled: bool = true
+var target_fps: int = 120
+var vsync_enabled: bool = false
+var graphics_quality: String = "medium" # "high", "medium", "low"
+var high_graphics: bool = true
 
 var custom_builds: Dictionary = {}
 var arcana_pages: Dictionary = {}
+var selected_skins: Dictionary = {}
 var rank_stars: int = 0
 var hero_stats: Dictionary = {}
 var achievements: Dictionary = {}
 var lifetime_towers: int = 0
 var lifetime_mvps: int = 0
+var lifetime_likes: int = 0
 var won_heroes: Array[String] = []
 var pending_match_config: Dictionary = {}
 
@@ -103,7 +111,61 @@ var _ui_theme: Theme = null
 
 func _ready() -> void:
 	load_data()
+	apply_performance_settings()
 	_init_theme()
+
+
+func apply_performance_settings() -> void:
+	Engine.max_fps = target_fps
+	var atlas_sz := 2048 if graphics_quality == "high" else (1024 if graphics_quality == "medium" else 512)
+	if not high_graphics:
+		atlas_sz = 512
+	RenderingServer.directional_shadow_atlas_set_size(atlas_sz, false)
+	if DisplayServer.get_name() != "headless" and not OS.has_feature("headless"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
+
+
+func cycle_graphics_quality() -> String:
+	var idx := GFX_ORDER.find(graphics_quality)
+	graphics_quality = GFX_ORDER[(idx + 1) % GFX_ORDER.size()]
+	high_graphics = graphics_quality != "low"
+	apply_performance_settings()
+	save_data()
+	return graphics_quality
+
+
+func get_graphics_quality_label(q: String = "") -> String:
+	var val := graphics_quality if q == "" else q
+	match val:
+		"high":
+			return "高清 (2K影+抗锯齿)"
+		"medium":
+			return "均衡 (1K影+高帧)"
+		_:
+			return "极速 (关光影满帧)"
+
+
+func cycle_target_fps() -> int:
+	var idx := FPS_OPTIONS.find(target_fps)
+	target_fps = FPS_OPTIONS[(idx + 1) % FPS_OPTIONS.size()]
+	apply_performance_settings()
+	save_data()
+	return target_fps
+
+
+func get_target_fps_label(fps_val: int = -1) -> String:
+	var v := target_fps if fps_val < 0 else fps_val
+	match v:
+		30:
+			return "30 FPS (省电)"
+		60:
+			return "60 FPS (标准)"
+		90:
+			return "90 FPS (高帧)"
+		120:
+			return "120 FPS (极高)"
+		_:
+			return "无上限 (全力)"
 
 
 func is_training_mode() -> bool:
@@ -152,6 +214,17 @@ func set_hero_arcana(hero_id: String, red_id: String, blue_id: String, green_id:
 	save_data()
 
 
+func get_hero_skin(hero_id: String) -> String:
+	return String(selected_skins.get(hero_id, "default"))
+
+
+func toggle_hero_skin(hero_id: String) -> String:
+	var nxt := "epic" if get_hero_skin(hero_id) == "default" else "default"
+	selected_skins[hero_id] = nxt
+	save_data()
+	return nxt
+
+
 func apply_arcana_preset(hero_id: String, preset_id: String) -> Dictionary:
 	var preset := ArcanaData.get_preset(preset_id)
 	var page := {"red": preset["red"], "blue": preset["blue"], "green": preset["green"]}
@@ -174,13 +247,20 @@ func save_data() -> void:
 		"show_fog_of_war": show_fog_of_war,
 		"camera_shake_enabled": camera_shake_enabled,
 		"hero_portrait_lock_enabled": hero_portrait_lock_enabled,
+		"target_fps": target_fps,
+		"vsync_enabled": vsync_enabled,
+		"graphics_quality": graphics_quality,
+		"high_graphics": high_graphics,
+		"gfx_auto_v2": true,
 		"custom_builds": custom_builds,
 		"arcana_pages": arcana_pages,
+		"selected_skins": selected_skins,
 		"rank_stars": rank_stars,
 		"hero_stats": hero_stats,
 		"achievements": achievements,
 		"lifetime_towers": lifetime_towers,
 		"lifetime_mvps": lifetime_mvps,
+		"lifetime_likes": lifetime_likes,
 		"won_heroes": won_heroes,
 		"match_history": match_history,
 	}
@@ -215,10 +295,24 @@ func load_data() -> void:
 	show_fog_of_war = bool(d.get("show_fog_of_war", true))
 	camera_shake_enabled = bool(d.get("camera_shake_enabled", true))
 	hero_portrait_lock_enabled = bool(d.get("hero_portrait_lock_enabled", true))
+	var saved_fps := int(d.get("target_fps", 120))
+	target_fps = saved_fps if FPS_OPTIONS.has(saved_fps) else 120
+	vsync_enabled = bool(d.get("vsync_enabled", false))
+	high_graphics = bool(d.get("high_graphics", true))
+	var saved_gfx := String(d.get("graphics_quality", "medium" if high_graphics else "low"))
+	graphics_quality = saved_gfx if GFX_ORDER.has(saved_gfx) else ("medium" if high_graphics else "low")
+	# 集显（Intel UHD/Iris、核显）上 OpenGL MSAA_2X 极易拉低帧率，从旧版默认 high 一次性迁移到均衡档 medium
+	if not bool(d.get("gfx_auto_v2", false)) and graphics_quality == "high":
+		var gpu := RenderingServer.get_video_adapter_name().to_lower()
+		if gpu.contains("intel") or gpu.contains("uhd") or gpu.contains("iris") or gpu.contains("vega") or gpu.contains("radeon graphics"):
+			graphics_quality = "medium"
+	high_graphics = graphics_quality != "low"
 	if d.get("custom_builds") is Dictionary:
 		custom_builds = (d["custom_builds"] as Dictionary).duplicate(true)
 	if d.get("arcana_pages") is Dictionary:
 		arcana_pages = (d["arcana_pages"] as Dictionary).duplicate(true)
+	if d.get("selected_skins") is Dictionary:
+		selected_skins = (d["selected_skins"] as Dictionary).duplicate(true)
 	rank_stars = maxi(0, int(d.get("rank_stars", 0)))
 	if d.get("hero_stats") is Dictionary:
 		hero_stats = (d["hero_stats"] as Dictionary).duplicate(true)
@@ -226,6 +320,7 @@ func load_data() -> void:
 		achievements = (d["achievements"] as Dictionary).duplicate(true)
 	lifetime_towers = maxi(0, int(d.get("lifetime_towers", 0)))
 	lifetime_mvps = maxi(0, int(d.get("lifetime_mvps", 0)))
+	lifetime_likes = maxi(0, int(d.get("lifetime_likes", 0)))
 	won_heroes.clear()
 	if d.get("won_heroes") is Array:
 		for wh in (d["won_heroes"] as Array):
@@ -236,6 +331,11 @@ func load_data() -> void:
 		for item in (raw_hist as Array):
 			if item is Dictionary:
 				match_history.append(item as Dictionary)
+
+
+func record_like() -> void:
+	lifetime_likes += 1
+	save_data()
 
 
 func record_match(entry: Dictionary) -> void:

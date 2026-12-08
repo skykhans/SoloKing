@@ -18,12 +18,21 @@ var _nav_timer: float = 0.0
 var _rally_pos: Vector3 = Vector3.ZERO
 var _rally_timer: float = 0.0
 var _skill_react_timer: float = 0.0
+var _cached_diff_id: String = ""
+var _cached_team: int = -99
+var _cached_profile: Dictionary = {}
 
 
 func _get_ai_profile() -> Dictionary:
-	var cfg := GameState.get_ai_difficulty_config()
-	if hero != null and hero.team == GameState.TEAM_BLUE:
-		return {
+	var t_id := hero.team if hero != null else -99
+	var diff_cur := GameState.ai_difficulty
+	if diff_cur == _cached_diff_id and t_id == _cached_team and not _cached_profile.is_empty():
+		return _cached_profile
+	var cfg := GameState.get_ai_difficulty_config(diff_cur)
+	_cached_diff_id = diff_cur
+	_cached_team = t_id
+	if t_id == GameState.TEAM_BLUE:
+		_cached_profile = {
 			"think_interval": minf(0.18, float(cfg["think_interval"])),
 			"skill_react": 0.14,
 			"skill_rate": 0.94,
@@ -32,18 +41,20 @@ func _get_ai_profile() -> Dictionary:
 			"allow_flash_escape": true,
 			"lead_factor": 0.55,
 		}
-	var diff_id: String = String(cfg["id"])
-	var react := 0.55 if diff_id == "easy" else (0.22 if diff_id == "normal" else (0.08 if diff_id == "hard" else 0.0))
-	var lead := 0.0 if diff_id == "easy" else (0.25 if diff_id == "normal" else (0.65 if diff_id == "hard" else 0.90))
-	return {
-		"think_interval": float(cfg["think_interval"]),
-		"skill_react": react,
-		"skill_rate": float(cfg["enemy_skill_rate"]),
-		"retreat_hp": float(cfg["retreat_hp"]),
-		"allow_tower_dive": bool(cfg["allow_tower_dive"]),
-		"allow_flash_escape": bool(cfg["allow_flash_escape"]),
-		"lead_factor": lead,
-	}
+	else:
+		var diff_id: String = String(cfg["id"])
+		var react := 0.55 if diff_id == "easy" else (0.22 if diff_id == "normal" else (0.08 if diff_id == "hard" else 0.0))
+		var lead := 0.0 if diff_id == "easy" else (0.25 if diff_id == "normal" else (0.65 if diff_id == "hard" else 0.90))
+		_cached_profile = {
+			"think_interval": float(cfg["think_interval"]),
+			"skill_react": react,
+			"skill_rate": float(cfg["enemy_skill_rate"]),
+			"retreat_hp": float(cfg["retreat_hp"]),
+			"allow_tower_dive": bool(cfg["allow_tower_dive"]),
+			"allow_flash_escape": bool(cfg["allow_flash_escape"]),
+			"lead_factor": lead,
+		}
+	return _cached_profile
 
 
 func on_recalled() -> void:

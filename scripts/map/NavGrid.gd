@@ -1,13 +1,13 @@
 class_name NavGrid
 extends RefCounted
 
-const CELL_SIZE := 2.0
+const CELL_SIZE := 1.5
 
 var _astar: AStarGrid2D = AStarGrid2D.new()
 var _origin_x: float = -62.0
 var _origin_z: float = -62.0
-var _cols: int = 62
-var _rows: int = 62
+var _cols: int = 84
+var _rows: int = 84
 var _obstacles: Array = []
 
 
@@ -26,15 +26,30 @@ func build(bounds: Rect2, obstacles: Array) -> void:
 	_astar.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_astar.update()
 
-	# 标记山石障碍（外扩0.85m适配英雄半径）
+	# 标记山石障碍（支持旋转矩形，外扩 0.85m 适配英雄半径）
 	for obs in obstacles:
 		var op: Vector3 = obs["pos"]
 		var oh: Vector2 = obs["half"]
-		var min_c := _world_to_cell(Vector3(op.x - oh.x - 0.85, 0.0, op.z - oh.y - 0.85))
-		var max_c := _world_to_cell(Vector3(op.x + oh.x + 0.85, 0.0, op.z + oh.y + 0.85))
+		var rot_deg: float = float(obs.get("rot", 0.0))
+		var ex: float = oh.x + 0.85
+		var ez: float = oh.y + 0.85
+		var rad := deg_to_rad(rot_deg)
+		var cos_t := cos(rad)
+		var sin_t := sin(rad)
+		var world_hx := absf(cos_t) * ex + absf(sin_t) * ez
+		var world_hz := absf(sin_t) * ex + absf(cos_t) * ez
+		var min_c := _world_to_cell(Vector3(op.x - world_hx, 0.0, op.z - world_hz))
+		var max_c := _world_to_cell(Vector3(op.x + world_hx, 0.0, op.z + world_hz))
 		for cx in range(min_c.x, max_c.x + 1):
 			for cy in range(min_c.y, max_c.y + 1):
-				if _in_bounds(cx, cy):
+				if not _in_bounds(cx, cy):
+					continue
+				var wp := _cell_to_world(Vector2i(cx, cy))
+				var dx := wp.x - op.x
+				var dz := wp.z - op.z
+				var lx := dx * cos_t - dz * sin_t
+				var lz := dx * sin_t + dz * cos_t
+				if absf(lx) <= ex and absf(lz) <= ez:
 					_astar.set_point_solid(Vector2i(cx, cy), true)
 
 
@@ -76,19 +91,38 @@ func has_clear_line(a: Vector3, b: Vector3) -> bool:
 	for obs in _obstacles:
 		var op: Vector3 = obs["pos"]
 		var oh: Vector2 = obs["half"]
+		var rot_deg: float = float(obs.get("rot", 0.0))
 		var pad := 0.68
-		if _segment_intersects_rect(a.x, a.z, b.x, b.z, op.x - oh.x - pad, op.x + oh.x + pad, op.z - oh.y - pad, op.z + oh.y + pad):
-			return false
+		var dax := a.x - op.x
+		var daz := a.z - op.z
+		var dbx := b.x - op.x
+		var dbz := b.z - op.z
+		if absf(rot_deg) > 0.001:
+			var rad := deg_to_rad(rot_deg)
+			var cos_t := cos(rad)
+			var sin_t := sin(rad)
+			var lax := dax * cos_t - daz * sin_t
+			var laz := dax * sin_t + daz * cos_t
+			var lbx := dbx * cos_t - dbz * sin_t
+			var lbz := dbx * sin_t + dbz * cos_t
+			if _segment_intersects_rect(lax, laz, lbx, lbz, -oh.x - pad, oh.x + pad, -oh.y - pad, oh.y + pad):
+				return false
+		else:
+			if _segment_intersects_rect(dax, daz, dbx, dbz, -oh.x - pad, oh.x + pad, -oh.y - pad, oh.y + pad):
+				return false
 	var diff := Vector2(b.x - a.x, b.z - a.z)
 	var dist := diff.length()
 	if dist < 0.5:
 		return true
 	var steps := maxi(2, int(ceil(dist / (CELL_SIZE * 0.6))))
+	var inv_cell := 1.0 / CELL_SIZE
 	for i in range(1, steps):
 		var t := float(i) / float(steps)
-		var p := Vector3(lerpf(a.x, b.x, t), 0.0, lerpf(a.z, b.z, t))
-		var c := _world_to_cell(p)
-		if _in_bounds(c.x, c.y) and _astar.is_point_solid(c):
+		var px := lerpf(a.x, b.x, t)
+		var pz := lerpf(a.z, b.z, t)
+		var cx := clampi(int(floor((px - _origin_x) * inv_cell)), 0, _cols - 1)
+		var cy := clampi(int(floor((pz - _origin_z) * inv_cell)), 0, _rows - 1)
+		if _astar.is_point_solid(Vector2i(cx, cy)):
 			return false
 	return true
 

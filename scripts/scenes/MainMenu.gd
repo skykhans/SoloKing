@@ -6,6 +6,8 @@ const BattleRoster := preload("res://scripts/ui/BattleRoster.gd")
 const LobbyModals := preload("res://scripts/ui/LobbyModals.gd")
 const MatchPrepOverlay := preload("res://scripts/ui/MatchPrepOverlay.gd")
 const ArcanaData := preload("res://scripts/data/ArcanaData.gd")
+const HeroModelLoader := preload("res://scripts/entities/HeroModelLoader.gd")
+const GuanyuVisual := preload("res://scripts/art/GuanyuVisual.gd")
 const GOLD := Color("d0ae75")
 const IVORY := Color("f0e4cd")
 const MUTED := Color("b1b9ac")
@@ -22,6 +24,10 @@ var _diff_btns: Dictionary = {}
 var _lane_btns: Dictionary = {}
 var _lane_section: Control
 var _preview_pivot: Node3D
+var _preview_camera: Camera3D
+var _preview_sv: SubViewport = null
+var _preview_warmup_rack: Node3D = null
+var _preview_warmup_frames: int = 0
 var _hero_art: TextureRect
 var _preview_title: Label
 var _preview_name: Label
@@ -33,6 +39,7 @@ var _difficulty_bar: ProgressBar
 var _skill_art: Array[TextureRect] = []
 var _build_icons: Array[TextureRect] = []
 var _arcana_lbl: Label
+var _skin_btn: Button
 var _passive_lbl: Label
 var _history_panel: PanelContainer
 var _history_content: VBoxContainer
@@ -58,11 +65,45 @@ func _ready() -> void:
 	_select_option(_lane_btns, GameState.selected_lane)
 	if _lane_section:
 		_lane_section.visible = GameState.selected_mode == "5v5"
+	_warmup_preview_shaders()
 	AudioSynth.sync_bgm_state()
 
 
 func _process(dt: float) -> void:
+	if _preview_warmup_rack != null:
+		_preview_warmup_frames -= 1
+		if _preview_warmup_frames <= 0:
+			_cleanup_preview_warmup()
 	_preview_pivot.rotation.y += dt * 0.38
+
+
+func _exit_tree() -> void:
+	_cleanup_preview_warmup()
+
+
+func _cleanup_preview_warmup() -> void:
+	if _preview_warmup_rack != null and is_instance_valid(_preview_warmup_rack):
+		if _preview_warmup_rack.get_parent() != null:
+			_preview_warmup_rack.get_parent().remove_child(_preview_warmup_rack)
+		_preview_warmup_rack.queue_free()
+	_preview_warmup_rack = null
+
+
+func _warmup_preview_shaders() -> void:
+	if OS.has_feature("headless") or DisplayServer.get_name() == "headless" or _preview_sv == null:
+		return
+	_cleanup_preview_warmup()
+	var rack := Node3D.new()
+	rack.position = Vector3(0.0, 0.25, 0.0)
+	rack.scale = Vector3.ONE * 0.025
+	var g := HeroMeshFactory.build_hero_visual("guanyu", GameState.TEAM_BLUE, false)
+	ArcanaData.apply_skin_tint(g, "guanyu", "epic")
+	rack.add_child(g)
+	var z := HeroMeshFactory.build_hero_visual("zhugeliang", GameState.TEAM_BLUE, false)
+	rack.add_child(z)
+	_preview_sv.add_child(rack)
+	_preview_warmup_rack = rack
+	_preview_warmup_frames = 3
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -304,8 +345,9 @@ func _build_preview(parent: Control) -> void:
 	var sv := SubViewport.new()
 	sv.own_world_3d = true
 	sv.transparent_bg = true
-	sv.msaa_3d = Viewport.MSAA_2X
+	sv.msaa_3d = Viewport.MSAA_2X if (GameState.high_graphics and GameState.graphics_quality == "high") else Viewport.MSAA_DISABLED
 	sv_wrap.add_child(sv)
+	_preview_sv = sv
 
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
@@ -328,10 +370,9 @@ func _build_preview(parent: Control) -> void:
 	rim.light_color = Color(0.42, 0.79, 0.65)
 	sv.add_child(rim)
 
-	var cam := Camera3D.new()
-	cam.fov = 38.0
-	sv.add_child(cam)
-	cam.look_at_from_position(Vector3(0.0, 2.65, 6.9), Vector3(0.0, 1.34, 0.0), Vector3.UP)
+	_preview_camera = Camera3D.new()
+	sv.add_child(_preview_camera)
+	_preview_camera.look_at_from_position(Vector3(0.0, 2.65, 6.9), Vector3(0.0, 1.34, 0.0), Vector3.UP)
 
 	# 汉白玉八卦石台底座
 	var pedestal := MeshInstance3D.new()
@@ -361,7 +402,21 @@ func _build_preview(parent: Control) -> void:
 func _build_loadout(parent: Control) -> void:
 	var loadout := _add_panel(parent, 326, Color("121e1b"), 14)
 	loadout.add_theme_constant_override("separation", 7)
-	_add_label(loadout, "英雄能力", 18, IVORY)
+	var cap_row := HBoxContainer.new()
+	loadout.add_child(cap_row)
+	var cap_ttl := _add_label(cap_row, "英雄能力", 18, IVORY)
+	cap_ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skin_btn = Button.new()
+	_skin_btn.custom_minimum_size = Vector2(118, 24)
+	_skin_btn.add_theme_font_size_override("font_size", 11)
+	_skin_btn.tooltip_text = "切换英雄皮肤外观与主题配色（同步应用于对局模型）"
+	_skin_btn.pressed.connect(func():
+		AudioSynth.play("ui_click")
+		GameState.toggle_hero_skin(_selected_hero)
+		_rebuild_preview_model()
+		_refresh_prep_preview()
+	)
+	cap_row.add_child(_skin_btn)
 	_mastery_lbl = _add_label(loadout, "", 11, GOLD)
 	_stats_lbl = _add_label(loadout, "", 13, MUTED)
 	var difficulty := VBoxContainer.new()
@@ -501,14 +556,8 @@ func _select_hero(id: String) -> void:
 	_difficulty_lbl.text = "上手难度  %d / 10" % difficulty
 	_difficulty_bar.value = difficulty
 
-	for child in _preview_pivot.get_children():
-		_preview_pivot.remove_child(child)
-		child.queue_free()
 	_preview_pivot.rotation.y = PI - 0.35
-	var model := HeroMeshFactory.build_hero_visual(id, GameState.TEAM_BLUE, false)
-	model.get_node("TeamRing").hide()
-	model.get_node("FacingMark").hide()
-	_preview_pivot.add_child(model)
+	_rebuild_preview_model()
 
 	var passive: Dictionary = hero["passive"]
 	_passive_lbl.text = "被动  ·  %s" % passive["name"]
@@ -523,7 +572,31 @@ func _select_hero(id: String) -> void:
 	_refresh_prep_preview()
 
 
+func _rebuild_preview_model() -> void:
+	if _preview_pivot == null or _selected_hero == "":
+		return
+	for child in _preview_pivot.get_children():
+		_preview_pivot.remove_child(child)
+		child.queue_free()
+	var skin_id := GameState.get_hero_skin(_selected_hero)
+	var model := HeroModelLoader.build_hero_visual(_selected_hero, GameState.TEAM_BLUE, false, skin_id)
+	model.get_node("TeamRing").hide()
+	model.get_node("FacingMark").hide()
+	ArcanaData.apply_skin_tint(model, _selected_hero, skin_id)
+	var mounted := model.get_node_or_null("Body/GuanyuVisual") as GuanyuVisual
+	_preview_camera.fov = 54.0 if mounted != null else 38.0
+	if mounted != null:
+		mounted.pose_for_preview()
+	_preview_pivot.add_child(model)
+
+
 func _refresh_prep_preview() -> void:
+	if _skin_btn:
+		var skin_id := GameState.get_hero_skin(_selected_hero)
+		var s_name := ArcanaData.get_skin_name(_selected_hero, skin_id)
+		_skin_btn.text = ("★ " if skin_id == "epic" else "") + s_name
+		_skin_btn.add_theme_color_override("font_color", Color("ffd970") if skin_id == "epic" else IVORY)
+		_preview_title.text = s_name
 	var hs: Dictionary = GameState.hero_stats.get(_selected_hero, {})
 	var mi := ArcanaData.get_hero_mastery_info(int(hs.get("mastery", 0)))
 	var rank := ArcanaData.get_rank_info(GameState.rank_stars)
@@ -717,6 +790,31 @@ func _build_modals() -> void:
 	_add_setting(options, "战争迷雾视野", "show_fog_of_war", "开启后隐藏视野外敌方单位并在小地图显示迷雾遮罩。")
 	_add_setting(options, "敌方头像精确锁敌", "hero_portrait_lock_enabled", "靠近敌方英雄时右侧显示头像锁敌按钮。")
 	_add_setting(options, "大招与破塔震屏", "camera_shake_enabled", "大招释放与防御塔倒塌时提供打击感震屏。")
+	_add_setting(options, "垂直同步 (VSync)", "vsync_enabled", "关闭可突破60帧并避免半帧卡顿；有撕裂时可开启。", false, true)
+
+	var gfx_row := HBoxContainer.new()
+	options.add_child(gfx_row)
+	_add_label(gfx_row, "画面品质档位", 15, IVORY).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var b_gfx := Button.new()
+	b_gfx.text = GameState.get_graphics_quality_label()
+	b_gfx.pressed.connect(func():
+		GameState.cycle_graphics_quality()
+		b_gfx.text = GameState.get_graphics_quality_label()
+		if _preview_sv != null:
+			_preview_sv.msaa_3d = Viewport.MSAA_2X if (GameState.high_graphics and GameState.graphics_quality == "high") else Viewport.MSAA_DISABLED
+	)
+	gfx_row.add_child(b_gfx)
+
+	var fps_row := HBoxContainer.new()
+	options.add_child(fps_row)
+	_add_label(fps_row, "目标帧率上限", 15, IVORY).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var b_fps := Button.new()
+	b_fps.text = GameState.get_target_fps_label()
+	b_fps.pressed.connect(func():
+		GameState.cycle_target_fps()
+		b_fps.text = GameState.get_target_fps_label()
+	)
+	fps_row.add_child(b_fps)
 
 	var prio_row := HBoxContainer.new()
 	options.add_child(prio_row)
@@ -773,7 +871,7 @@ func _create_modal(dimensions: Vector2) -> PanelContainer:
 
 
 func _add_setting(parent: VBoxContainer, title: String, property: StringName, hint: String,
-		sync_audio: bool = false) -> void:
+		sync_audio: bool = false, sync_perf: bool = false) -> void:
 	var row := HBoxContainer.new()
 	row.tooltip_text = hint
 	parent.add_child(row)
@@ -814,6 +912,8 @@ func _add_setting(parent: VBoxContainer, title: String, property: StringName, hi
 		GameState.save_data()
 		if sync_audio:
 			AudioSynth.sync_bgm_state()
+		if sync_perf:
+			GameState.apply_performance_settings()
 	)
 
 

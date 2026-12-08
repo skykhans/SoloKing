@@ -22,6 +22,7 @@ static func _acquire_fx(arena: Node3D, kind: String, mesh: Mesh, make_shader: bo
 			var mi_c := cached as MeshInstance3D
 			mi_c.visible = true
 			mi_c.rotation = Vector3.ZERO
+			mi_c.scale = Vector3.ONE
 			return mi_c
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -93,6 +94,7 @@ static func _get_beam_mesh() -> CylinderMesh:
 		_beam_mesh.bottom_radius = 1.0
 		_beam_mesh.height = 1.0
 		_beam_mesh.radial_segments = 8
+		_beam_mesh.rings = 0
 	return _beam_mesh
 
 
@@ -102,7 +104,8 @@ static func _get_pillar_mesh() -> CylinderMesh:
 		_pillar_mesh.top_radius = 0.35
 		_pillar_mesh.bottom_radius = 1.0
 		_pillar_mesh.height = 1.0
-		_pillar_mesh.radial_segments = 12
+		_pillar_mesh.radial_segments = 10
+		_pillar_mesh.rings = 0
 	return _pillar_mesh
 
 
@@ -125,9 +128,7 @@ static func spawn_ring(arena: Node3D, pos: Vector3, max_radius: float, col: Colo
 	tw.chain().tween_callback(func(): _release_fx(arena, "ring", mi))
 
 
-static func spawn_aoe_flash(arena: Node3D, pos: Vector3, radius: float, col: Color, duration: float = 0.34) -> void:
-	if arena == null:
-		return
+static func _get_aoe_shader() -> Shader:
 	if _aoe_mesh == null:
 		_aoe_mesh = PlaneMesh.new()
 		_aoe_shader = Shader.new()
@@ -149,26 +150,10 @@ void fragment() {
 	ALPHA = opacity * (0.82 * rim + 0.34 * wake * grain + 0.08 * (1.0 - smoothstep(0.0, 0.85, r)));
 }
 """
-	var mi := _acquire_fx(arena, "aoe", _aoe_mesh, true, _aoe_shader)
-	var mat := mi.material_override as ShaderMaterial
-	mat.set_shader_parameter("tint", col)
-	mat.set_shader_parameter("opacity", 1.0)
-	mi.position = Vector3(pos.x, 0.14, pos.z)
-	mi.scale = Vector3(radius * 0.35, 1.0, radius * 0.35)
-
-	var tw := mi.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3(radius, 1.0, radius), duration * 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_method(func(opacity: float) -> void: mat.set_shader_parameter("opacity", opacity), 1.0, 0.0, duration)
-	tw.chain().tween_callback(func(): _release_fx(arena, "aoe", mi))
+	return _aoe_shader
 
 
-static func spawn_slash_arc(arena: Node3D, pos: Vector3, dir: Vector3, length: float, width: float, col: Color, duration: float = 0.24) -> void:
-	if arena == null:
-		return
-	var d := Vector3(dir.x, 0.0, dir.z).normalized()
-	if d.length_squared() < 0.01:
-		d = Vector3(0.0, 0.0, -1.0)
+static func _get_slash_mesh() -> ArrayMesh:
 	if _slash_mesh == null:
 		const EDGE_LAYERS := [Vector3(0.0, 0.49, 0.0), Vector3(0.62, 0.76, 0.63),
 			Vector3(0.87, 1.0, 1.0), Vector3(0.96, 1.0, 0.94), Vector3(1.0, 1.0, 0.0)]
@@ -191,27 +176,10 @@ static func spawn_slash_arc(arena: Node3D, pos: Vector3, dir: Vector3, length: f
 				for index in [a, b, a + 1, a + 1, b, b + 1]:
 					surface.add_index(index)
 		_slash_mesh = surface.commit()
-
-	var blade := MeshInstance3D.new()
-	blade.mesh = _slash_mesh
-	blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := _make_fx_mat(col.lerp(Color("fff1d6"), 0.43), 0.97, 0.0, true)
-	blade.material_override = mat
-	blade.position = Vector3(pos.x, 1.05, pos.z) + d * (length * 0.23)
-	blade.rotation.y = atan2(-d.x, -d.z)
-	blade.scale = Vector3(width * 0.60, 1.0, length * 0.54)
-	arena.add_child(blade)
-
-	var tw := arena.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(blade, "scale", blade.scale * 1.24, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(mat, "albedo_color:a", 0.0, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.chain().tween_callback(blade.queue_free)
+	return _slash_mesh
 
 
-static func spawn_impact(arena: Node3D, pos: Vector3, direction: Vector3, radius: float, damage_type: String, critical: bool) -> void:
-	if arena == null:
-		return
+static func _get_impact_shader() -> Shader:
 	if _impact_mesh == null:
 		_impact_mesh = QuadMesh.new()
 		_impact_mesh.size = Vector2(2.0, 2.0)
@@ -268,8 +236,91 @@ void fragment() {
 	ALPHA = max(hot, max(halo, glow * 0.43)) * (1.0 - smoothstep(0.24, 1.0, progress));
 }
 """
+	return _impact_shader
 
-	var spark := _acquire_fx(arena, "impact", _impact_mesh, true, _impact_shader)
+
+static func warmup(arena: Node3D, focus_pos: Vector3 = Vector3.ZERO) -> void:
+	if arena == null:
+		return
+	var sh_aoe := _get_aoe_shader()
+	var sh_imp := _get_impact_shader()
+	var specs := [
+		["ring", _get_torus(), false, null],
+		["orb", _get_sphere(), false, null],
+		["beam", _get_beam_mesh(), false, null],
+		["pillar", _get_pillar_mesh(), false, null],
+		["slash", _get_slash_mesh(), false, null],
+		["aoe", _aoe_mesh, true, sh_aoe],
+		["impact", _impact_mesh, true, sh_imp],
+	]
+	var warm_nodes: Array[Dictionary] = []
+	for sp in specs:
+		var mi := _acquire_fx(arena, String(sp[0]), sp[1], bool(sp[2]), sp[3])
+		mi.position = focus_pos + Vector3(0.0, 0.5, 0.0)
+		mi.scale = Vector3.ONE * 0.001
+		if mi.material_override is ShaderMaterial:
+			var sm := mi.material_override as ShaderMaterial
+			if String(sp[0]) == "aoe":
+				sm.set_shader_parameter("opacity", 0.0)
+			else:
+				sm.set_shader_parameter("progress", 1.0)
+		elif mi.material_override is StandardMaterial3D:
+			var stm := mi.material_override as StandardMaterial3D
+			_prep_fx_mat(stm, Color.WHITE, 0.005, 1.8, String(sp[0]) == "slash")
+		warm_nodes.append({"kind": String(sp[0]), "mi": mi})
+	if OS.has_feature("headless") or DisplayServer.get_name() == "headless":
+		for w in warm_nodes:
+			_release_fx(arena, w["kind"], w["mi"])
+		return
+	arena.get_tree().create_timer(0.05, false).timeout.connect(func():
+		if is_instance_valid(arena):
+			for w in warm_nodes:
+				_release_fx(arena, w["kind"], w["mi"])
+	)
+
+
+static func spawn_aoe_flash(arena: Node3D, pos: Vector3, radius: float, col: Color, duration: float = 0.34) -> void:
+	if arena == null:
+		return
+	var sh := _get_aoe_shader()
+	var mi := _acquire_fx(arena, "aoe", _aoe_mesh, true, sh)
+	var mat := mi.material_override as ShaderMaterial
+	mat.set_shader_parameter("tint", col)
+	mat.set_shader_parameter("opacity", 1.0)
+	mi.position = Vector3(pos.x, 0.14, pos.z)
+	mi.scale = Vector3(radius * 0.35, 1.0, radius * 0.35)
+
+	var tw := mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3(radius, 1.0, radius), duration * 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_method(func(opacity: float) -> void: mat.set_shader_parameter("opacity", opacity), 1.0, 0.0, duration)
+	tw.chain().tween_callback(func(): _release_fx(arena, "aoe", mi))
+
+
+static func spawn_slash_arc(arena: Node3D, pos: Vector3, dir: Vector3, length: float, width: float, col: Color, duration: float = 0.24) -> void:
+	if arena == null:
+		return
+	var d := Vector3(dir.x, 0.0, dir.z).normalized()
+	if d.length_squared() < 0.01:
+		d = Vector3(0.0, 0.0, -1.0)
+	var blade := _acquire_fx(arena, "slash", _get_slash_mesh())
+	var mat := _prep_fx_mat(blade.material_override as StandardMaterial3D, col.lerp(Color("fff1d6"), 0.43), 0.97, 1.7, true)
+	blade.position = Vector3(pos.x, 1.05, pos.z) + d * (length * 0.23)
+	blade.rotation.y = atan2(-d.x, -d.z)
+	blade.scale = Vector3(width * 0.60, 1.0, length * 0.54)
+
+	var tw := blade.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(blade, "scale", blade.scale * 1.24, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(func(): _release_fx(arena, "slash", blade))
+
+
+static func spawn_impact(arena: Node3D, pos: Vector3, direction: Vector3, radius: float, damage_type: String, critical: bool) -> void:
+	if arena == null:
+		return
+	var sh := _get_impact_shader()
+	var spark := _acquire_fx(arena, "impact", _impact_mesh, true, sh)
 	spark.position = pos
 	var tint := Color("ffb778")
 	match damage_type:
@@ -296,42 +347,34 @@ static func spawn_beam(arena: Node3D, from_pos: Vector3, to_pos: Vector3, width:
 	var dist := diff.length()
 	if dist < 0.05:
 		return
-	var mi := MeshInstance3D.new()
-	mi.mesh = _get_beam_mesh()
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := _make_fx_mat(col, 0.92, 2.4)
-	mi.material_override = mat
+	var mi := _acquire_fx(arena, "beam", _get_beam_mesh())
+	var mat := _prep_fx_mat(mi.material_override as StandardMaterial3D, col, 0.92, 2.4)
 	mi.position = (from_pos + to_pos) * 0.5
-	arena.add_child(mi)
 	var up_vec := Vector3.UP if absf((diff / dist).dot(Vector3.UP)) < 0.98 else Vector3.FORWARD
 	mi.look_at(to_pos, up_vec)
 	mi.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	mi.scale = Vector3(width, dist, width)
 
-	var tw := arena.create_tween()
+	var tw := mi.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
 	tw.tween_property(mi, "scale", Vector3(width * 0.2, dist, width * 0.2), duration)
-	tw.chain().tween_callback(mi.queue_free)
+	tw.chain().tween_callback(func(): _release_fx(arena, "beam", mi))
 
 
 static func spawn_pillar(arena: Node3D, pos: Vector3, radius: float, height: float, col: Color, duration: float = 0.42) -> void:
 	if arena == null:
 		return
-	var mi := MeshInstance3D.new()
-	mi.mesh = _get_pillar_mesh()
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := _make_fx_mat(col, 0.78, 2.2)
-	mi.material_override = mat
+	var mi := _acquire_fx(arena, "pillar", _get_pillar_mesh())
+	var mat := _prep_fx_mat(mi.material_override as StandardMaterial3D, col, 0.78, 2.2)
 	mi.position = Vector3(pos.x, height * 0.5, pos.z)
 	mi.scale = Vector3(radius, height, radius)
-	arena.add_child(mi)
 
-	var tw := arena.create_tween()
+	var tw := mi.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(mi, "scale", Vector3(radius * 1.35, height * 1.45, radius * 1.35), duration)
 	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
-	tw.chain().tween_callback(mi.queue_free)
+	tw.chain().tween_callback(func(): _release_fx(arena, "pillar", mi))
 
 
 static func spawn_burst_orb(arena: Node3D, pos: Vector3, radius: float, col: Color, duration: float = 0.34) -> void:
@@ -347,3 +390,21 @@ static func spawn_burst_orb(arena: Node3D, pos: Vector3, radius: float, col: Col
 	tw.tween_property(mi, "scale", Vector3.ONE * (radius * 1.45), duration).set_ease(Tween.EASE_OUT)
 	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
 	tw.chain().tween_callback(func(): _release_fx(arena, "orb", mi))
+
+
+static func spawn_cast_flash(arena: Node3D, pos: Vector3, dir: Vector3, radius: float, col: Color) -> void:
+	if arena == null:
+		return
+	var d := Vector3(dir.x, 0.0, dir.z)
+	d = d.normalized() if d.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+	var muzzle := Vector3(pos.x, 1.15, pos.z) + d * 0.55
+	var orb := _acquire_fx(arena, "orb", _get_sphere())
+	var omat := _prep_fx_mat(orb.material_override as StandardMaterial3D, col.lerp(Color.WHITE, 0.35), 0.92, 2.8)
+	orb.position = muzzle
+	orb.scale = Vector3.ONE * clampf(radius * 0.34, 0.25, 0.72)
+	var tw := orb.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(orb, "scale", Vector3.ONE * clampf(radius * 0.92, 0.65, 1.65), 0.19).set_ease(Tween.EASE_OUT)
+	tw.tween_property(omat, "albedo_color:a", 0.0, 0.19)
+	tw.chain().tween_callback(func(): _release_fx(arena, "orb", orb))
+	spawn_beam(arena, muzzle, muzzle + d * clampf(radius * 1.9, 1.8, 3.6), clampf(radius * 0.16, 0.14, 0.30), col.lerp(Color.WHITE, 0.45), 0.18)

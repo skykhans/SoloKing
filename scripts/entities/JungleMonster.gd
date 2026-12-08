@@ -28,16 +28,21 @@ func setup(p_arena: Node3D, data: Dictionary) -> void:
 	_apply_monster_stats()
 	hp = max_hp
 	hp_regen = 0.0
-	visual_root = HeroMeshFactory.build_jungle_visual(kind)
+	visual_root = HeroModelLoader.build_jungle_visual(kind, boss_tier)
 	add_child(visual_root)
-	body_node = visual_root.find_child("Body", true, false)
+	bind_anim_nodes()
 
-	# 5v5 峡谷暴君/主宰开局封印至 2:00 首刷（训练营除外）
+	# 5v5 峡谷暴君/主宰开局封印至 2:00 首刷，河道之灵 1:00 刷新（训练营除外）
 	if is_boss() and arena != null and not bool(arena.get("is_1v1")) and not bool(arena.get("is_training")):
 		initial_sealed = true
 		alive = false
 		visible = false
 		respawn_timer = 120.0
+	elif kind == "river_spirit" and arena != null and not bool(arena.get("is_1v1")) and not bool(arena.get("is_training")):
+		initial_sealed = true
+		alive = false
+		visible = false
+		respawn_timer = 60.0
 
 
 func _apply_monster_stats() -> void:
@@ -177,8 +182,15 @@ func respawn_now() -> void:
 	if is_boss():
 		_apply_monster_stats()
 		if visual_root and boss_tier > 0:
-			var s := 1.24 if boss_tier == 2 else 1.12
-			visual_root.scale = Vector3.ONE * s
+			var ext_tier_path := HeroModelLoader.resolve_jungle_model_path(kind, boss_tier)
+			if ext_tier_path != "" and ext_tier_path != String(visual_root.get_meta("model_path", "")):
+				visual_root.queue_free()
+				visual_root = HeroModelLoader.build_jungle_visual(kind, boss_tier)
+				add_child(visual_root)
+				bind_anim_nodes()
+			else:
+				var s := 1.24 if boss_tier == 2 else 1.12
+				visual_root.scale = Vector3.ONE * s
 	alive = true
 	initial_sealed = false
 	hp = max_hp

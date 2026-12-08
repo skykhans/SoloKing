@@ -73,9 +73,9 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_kind: String, p_wps: 
 		global_position = Vector3(waypoints[0].x, 0.0, waypoints[0].z)
 		wp_index = 1 if waypoints.size() > 1 else 0
 
-	visual_root = HeroMeshFactory.build_minion_visual(team, kind)
+	visual_root = HeroModelLoader.build_minion_visual(team, kind)
 	add_child(visual_root)
-	body_node = visual_root.find_child("Body", true, false)
+	bind_anim_nodes()
 
 
 func _process(dt: float) -> void:
@@ -157,8 +157,7 @@ func _attack(target: UnitBase) -> void:
 	trigger_attack_anim()
 	if kind == "ranged" or kind == "siege":
 		var col := Color(0.45, 0.80, 1.0) if team == GameState.TEAM_BLUE else Color(1.0, 0.45, 0.35)
-		var proj := Projectile.new()
-		arena.add_child(proj)
+		var proj := Projectile.acquire(arena)
 		proj.setup_targeted(arena, self, target, ad, "physical", 16.0, col, 0.20)
 	else:
 		target.take_damage(self, ad, "physical", false, "minion")

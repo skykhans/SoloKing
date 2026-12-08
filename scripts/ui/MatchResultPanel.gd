@@ -137,6 +137,48 @@ func present(result: Dictionary, player: HeroUnit, mvp: HeroUnit, blue_score: in
 			charts.visible = true
 		)
 
+		# 战后点赞互动行
+		var like_targets: Array[Dictionary] = []
+		for raw_e in roster:
+			var e: Dictionary = raw_e
+			if not bool(e.get("is_player", false)) and int(e.get("team", 0)) == player.team:
+				like_targets.append(e)
+		if like_targets.is_empty():
+			for raw_e in roster:
+				var e: Dictionary = raw_e
+				if not bool(e.get("is_player", false)):
+					like_targets.append(e)
+					break
+		if not like_targets.is_empty():
+			var like_row := HBoxContainer.new()
+			like_row.alignment = BoxContainer.ALIGNMENT_CENTER
+			like_row.add_theme_constant_override("separation", 8)
+			body.add_child(like_row)
+			_label(like_row, "点赞队友：" if like_targets[0]["team"] == player.team else "致敬对手：", 12, MUTED)
+			var like_status := _label(like_row, "", 12, GOLD)
+			like_status.visible = false
+			for idx in mini(4, like_targets.size()):
+				var entry: Dictionary = like_targets[idx]
+				var tname: String = String(entry.get("name", "队友"))
+				var is_mvp_t := String(entry.get("medal", "")) == "MVP"
+				var lb := Button.new()
+				lb.text = ("★ %s" % tname) if is_mvp_t else ("赞 %s" % tname)
+				lb.custom_minimum_size = Vector2(96, 28)
+				lb.add_theme_font_size_override("font_size", 11)
+				lb.add_theme_stylebox_override("normal", BattleRoster.surface(Color("1c2d29"), 8, 8, 4))
+				lb.add_theme_stylebox_override("hover", BattleRoster.surface(Color("2b423c"), 8, 8, 4))
+				lb.pressed.connect(func():
+					lb.disabled = true
+					lb.text = "✓ 已赞 %s" % tname
+					lb.add_theme_color_override("font_disabled_color", GOLD)
+					GameState.record_like()
+					AudioSynth.play("ui_click", -8.0)
+					like_status.text = "已向 %s 送出点赞 (+1)" % tname
+					like_status.visible = true
+				)
+				like_row.add_child(lb)
+			like_status.get_parent().move_child(like_status, like_row.get_child_count() - 1)
+
 	var actions := HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	actions.add_theme_constant_override("separation", 12)
@@ -164,7 +206,7 @@ func present(result: Dictionary, player: HeroUnit, mvp: HeroUnit, blue_score: in
 
 func _build_header(parent: VBoxContainer, won: bool, accent: Color, mode: String, duration: String) -> void:
 	var header := Panel.new()
-	header.custom_minimum_size.y = 140
+	header.custom_minimum_size.y = 124
 	header.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
 	var mask := BattleRoster.surface(Color.WHITE, 0, 0, 0)
 	mask.corner_radius_top_left = 22

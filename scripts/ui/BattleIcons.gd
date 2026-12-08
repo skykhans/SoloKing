@@ -41,8 +41,18 @@ const CUSTOM_SPECS := {
 	"career": {"bg": Color("2e2a1d"), "fg": Color("e6c180"), "shape": "crown"},
 	"training": {"bg": Color("1b332c"), "fg": Color("72e6b0"), "shape": "target"},
 	"codex": {"bg": Color("1e2d34"), "fg": Color("82d4e8"), "shape": "book"},
-	"bigmap": {"bg": Color("1b2b28"), "fg": Color("f0dfad"), "shape": "map"},
-	"portal": {"bg": Color("1c2e42"), "fg": Color("65d6ff"), "shape": "orb"},
+	"bigmap": {"bg": Color("1b2b28"), "fg": Color("f0dfad"), "shape": "map", "nobg": true},
+	"portal": {"bg": Color("1c2e42"), "fg": Color("65d6ff"), "shape": "orb", "nobg": true},
+	"cam_lock": {"bg": Color("1a3330"), "fg": Color("7ce8bd"), "shape": "cam_lock", "nobg": true},
+	"cam_free": {"bg": Color("332b1a"), "fg": Color("ffd466"), "shape": "cam_free", "nobg": true},
+	"gold": {"bg": Color("3a2f15"), "fg": Color("ffda4c"), "shape": "coin", "nobg": true},
+	"stats": {"bg": Color("1f2c36"), "fg": Color("8cd8ff"), "shape": "bars", "nobg": true},
+	"sig_attack": {"bg": Color("3d1f1d"), "fg": Color("ff6b57"), "shape": "blade", "nobg": true},
+	"sig_retreat": {"bg": Color("3a3019"), "fg": Color("ffd84d"), "shape": "shield", "nobg": true},
+	"sig_rally": {"bg": Color("19323f"), "fg": Color("61e0ff"), "shape": "flag", "nobg": true},
+	"sig_dragon": {"bg": Color("2e1d3d"), "fg": Color("db8fff"), "shape": "crown", "nobg": true},
+	"sig_danger": {"bg": Color("3d2919"), "fg": Color("ffa652"), "shape": "alert", "nobg": true},
+	"chat": {"bg": Color("1a3330"), "fg": Color("80f0d8"), "shape": "chat", "nobg": true},
 }
 
 static var _textures: Dictionary[String, AtlasTexture] = {}
@@ -62,6 +72,7 @@ static func _build_custom_atlas(id: String) -> AtlasTexture:
 	var bg: Color = spec["bg"]
 	var fg: Color = spec["fg"]
 	var shape: String = spec["shape"]
+	var nobg: bool = bool(spec.get("nobg", false))
 	var img := Image.create(CELL, CELL, false, Image.FORMAT_RGBA8)
 	var half := float(CELL) * 0.5
 	for y in CELL:
@@ -70,6 +81,17 @@ static func _build_custom_atlas(id: String) -> AtlasTexture:
 			var dy := (float(y) + 0.5 - half) / half
 			var r_box := maxf(absf(dx), absf(dy))
 			var d := sqrt(dx * dx + dy * dy)
+			if nobg:
+				if _shape_hit(shape, dx, dy, d):
+					img.set_pixel(x, y, fg.lightened(clampf(0.28 - d * 0.25, 0.0, 0.35)))
+				else:
+					var edge_hit := _shape_hit(shape, dx - 0.06, dy - 0.06, Vector2(dx - 0.06, dy - 0.06).length()) \
+						or _shape_hit(shape, dx + 0.06, dy, Vector2(dx + 0.06, dy).length()) \
+						or _shape_hit(shape, dx - 0.06, dy, Vector2(dx - 0.06, dy).length()) \
+						or _shape_hit(shape, dx, dy + 0.06, Vector2(dx, dy + 0.06).length()) \
+						or _shape_hit(shape, dx, dy - 0.06, Vector2(dx, dy - 0.06).length())
+					img.set_pixel(x, y, Color(0.04, 0.06, 0.06, 0.92) if edge_hit else Color(0, 0, 0, 0))
+				continue
 			if r_box > 0.96:
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
 				continue
@@ -122,6 +144,32 @@ static func _shape_hit(shape: String, dx: float, dy: float, d: float) -> bool:
 			return (d > 0.36 and d < 0.48) or (d > 0.16 and d < 0.26) or d < 0.09
 		"map":
 			return absf(dx) < 0.52 and absf(dy) < 0.44 and (absf(dx - dy) < 0.10 or absf(dx) > 0.40 or absf(dy) > 0.34)
+		"cam_lock":
+			var ring_l := d > 0.34 and d < 0.48 and (absf(dx) > 0.12 or absf(dy) > 0.12)
+			return ring_l or d < 0.17
+		"cam_free":
+			var ring_f := d > 0.36 and d < 0.50 and absf(dx) > 0.14 and absf(dy) > 0.14
+			var cross_f := (absf(dx) < 0.08 and absf(dy) > 0.18 and absf(dy) < 0.56) or (absf(dy) < 0.08 and absf(dx) > 0.18 and absf(dx) < 0.56)
+			return ring_f or cross_f
+		"coin":
+			return d < 0.48 and (d > 0.34 or absf(dx) > 0.16 or absf(dy) > 0.16)
+		"bars":
+			var b1 := absf(dx + 0.30) < 0.10 and dy > 0.0 and dy < 0.45
+			var b2 := absf(dx) < 0.10 and dy > -0.35 and dy < 0.45
+			var b3 := absf(dx - 0.30) < 0.10 and dy > -0.15 and dy < 0.45
+			return b1 or b2 or b3
+		"flag":
+			var pole := absf(dx + 0.24) < 0.08 and dy > -0.46 and dy < 0.52
+			var pennant := dx > -0.20 and dy > -0.44 and dy < 0.10 and (dx + absf(dy + 0.17) * 1.4 < 0.56)
+			return pole or pennant
+		"alert":
+			var ex := absf(dx) < 0.11 and dy > -0.46 and dy < 0.14
+			var dot := absf(dx) < 0.12 and dy > 0.28 and dy < 0.48
+			return ex or dot
+		"chat":
+			var bubble := absf(dx) < 0.46 and dy > -0.38 and dy < 0.24
+			var tail := dx > -0.30 and dx < 0.02 and dy >= 0.22 and dy < (0.48 - (dx + 0.30))
+			return bubble or tail
 	return d < 0.38
 
 

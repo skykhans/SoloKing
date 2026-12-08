@@ -4,6 +4,27 @@ extends UnitBase
 const ArcanaData := preload("res://scripts/data/ArcanaData.gd")
 const RECOVERY_DURATION := 30.0
 const RECALL_DURATION := 4.0
+const BUFF_AURA_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+
+uniform vec4 tint : source_color;
+uniform float marks = 3.0;
+
+void fragment() {
+	vec2 point = UV - vec2(0.5);
+	float radius = length(point);
+	float angle = atan(point.y, point.x);
+	float ring = exp(-pow((radius - 0.365) / 0.034, 2.0));
+	float edge = exp(-pow((radius - 0.365) / 0.007, 2.0));
+	float pulse = 0.44 + 0.56 * pow(0.5 + 0.5 * cos(angle * marks), 6.0);
+	float orbit = exp(-pow((radius - 0.41) / 0.012, 2.0));
+	float sparks = pow(0.5 + 0.5 * cos(angle * marks + 0.7), 18.0);
+	ALBEDO = tint.rgb;
+	ALPHA = (ring * 0.24 + edge * 0.44 * pulse + orbit * 0.68 * sparks) * tint.a;
+}
+"""
+static var _buff_aura_shader: Shader
 
 signal stats_changed
 signal skill_upgraded(slot: int)
@@ -49,8 +70,11 @@ var jungle_stacks: int = 0
 var active_item_cd: float = 0.0
 var support_aura_timer: float = 0.0
 var portal_cd: float = 0.0
+var portal_progress: float = 0.0
 var storm_dragon_timer: float = 0.0
 var _storm_shield_tick: float = 0.0
+var _storm_bolt_tick: float = 0.0
+var _tyrant_bolt_cd: float = 0.0
 var _support_aura_tick: float = 0.0
 var daqiao_gate_pos: Vector3 = Vector3.ZERO
 var daqiao_gate_timer: float = 0.0
@@ -157,7 +181,9 @@ func setup(p_arena: Node3D, p_hero_id: String, p_team: int, p_player: bool, p_la
 	gold = 800 if mode_1v1 else 350
 	total_gold_earned = gold
 
-	visual_root = HeroMeshFactory.build_hero_visual(hero_id, team, is_player)
+	var skin_id := GameState.get_hero_skin(hero_id) if is_player else ("epic" if (not is_player and float(GameState.get_ai_difficulty_config().get("think_interval", 0.22)) <= 0.15 and randf() < 0.35) else "default")
+	visual_root = HeroModelLoader.build_hero_visual(hero_id, team, is_player, skin_id)
+	ArcanaData.apply_skin_tint(visual_root, hero_id, skin_id)
 	add_child(visual_root)
 	bind_anim_nodes()
 	_zhangfei_horns = visual_root.find_child("BeastHorns", true, false)
@@ -179,44 +205,31 @@ func setup(p_arena: Node3D, p_hero_id: String, p_team: int, p_player: bool, p_la
 func _build_buff_auras() -> void:
 	if visual_root == null:
 		return
-	var specs := [
-		["blue", 0.94, 1.02, 0.35, Color(0.28, 0.82, 1.0, 0.85)],
-		["red", 0.88, 0.96, 0.55, Color(1.0, 0.34, 0.18, 0.85)],
-		["epic", 1.08, 1.18, 0.22, Color(0.86, 0.52, 1.0, 0.88)],
-	]
-	for sp in specs:
-		var mi := MeshInstance3D.new()
-		var t := TorusMesh.new()
-		t.inner_radius = sp[1]
-		t.outer_radius = sp[2]
-		t.rings = 24
-		t.ring_segments = 6
-		mi.mesh = t
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.material_override = HeroMeshFactory.make_mat(sp[4], 0.2, 0.1, 1.6, 0.85)
-		mi.position.y = sp[3]
-		mi.visible = false
-		visual_root.add_child(mi)
-		if sp[0] == "blue":
-			_blue_aura = mi
-		elif sp[0] == "red":
-			_red_aura = mi
-		else:
-			_epic_aura = mi
+	_blue_aura = _add_buff_aura(2.59, 0.13, Color("5cd8ff"), 3)
+	_red_aura = _add_buff_aura(2.92, 0.15, Color("ff8254"), 4)
+	_epic_aura = _add_buff_aura(3.24, 0.17, Color("d490ff"), 6)
 	if hero_id == "guanyu":
-		var cm := MeshInstance3D.new()
-		var ct := TorusMesh.new()
-		ct.inner_radius = 1.02
-		ct.outer_radius = 1.14
-		ct.rings = 28
-		ct.ring_segments = 6
-		cm.mesh = ct
-		cm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		cm.material_override = HeroMeshFactory.make_mat(Color(0.24, 0.96, 0.56, 0.90), 0.15, 0.2, 2.0, 0.90)
-		cm.position.y = 0.15
-		cm.visible = false
-		visual_root.add_child(cm)
-		_charge_aura = cm
+		_charge_aura = _add_buff_aura(2.95, 0.19, Color("60fbb0"), 2)
+
+
+func _add_buff_aura(diameter: float, height: float, color: Color, marks: int) -> MeshInstance3D:
+	if _buff_aura_shader == null:
+		_buff_aura_shader = Shader.new()
+		_buff_aura_shader.code = BUFF_AURA_SHADER
+	var material := ShaderMaterial.new()
+	material.shader = _buff_aura_shader
+	material.set_shader_parameter("tint", color)
+	material.set_shader_parameter("marks", float(marks))
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE * diameter
+	var aura := MeshInstance3D.new()
+	aura.mesh = plane
+	aura.material_override = material
+	aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	aura.position.y = height
+	aura.hide()
+	visual_root.add_child(aura)
+	return aura
 
 
 func _build_zhuge_orbs() -> void:
@@ -998,12 +1011,36 @@ func _process_hero_timers(dt: float) -> void:
 		support_aura_timer -= dt
 		if support_aura_timer <= 0.0:
 			recalc_stats()
+	if _tyrant_bolt_cd > 0.0:
+		_tyrant_bolt_cd = maxf(0.0, _tyrant_bolt_cd - dt)
 	if storm_dragon_timer > 0.0:
 		storm_dragon_timer -= dt
 		_storm_shield_tick -= dt
 		if _storm_shield_tick <= 0.0:
 			_storm_shield_tick = 5.0
 			apply_shield(max_hp * 0.20, 5.0)
+		_storm_bolt_tick -= dt
+		if _storm_bolt_tick <= 0.0 and arena != null:
+			_storm_bolt_tick = 1.2
+			var storm_foes: Array = arena.get_units_in_radius(global_position, 7.5, team, true, false)
+			var best_storm: UnitBase = null
+			var best_sd := 99999.0
+			for u in storm_foes:
+				if not is_instance_valid(u) or not u.alive or u.is_structure() or not u.is_visible_to(team):
+					continue
+				var d := Vector2(u.global_position.x - global_position.x, u.global_position.z - global_position.z).length()
+				if u.is_hero():
+					d -= 10.0
+				if d < best_sd:
+					best_sd = d
+					best_storm = u
+			if best_storm != null:
+				var sdmg := maxf(120.0, best_storm.max_hp * 0.04)
+				if best_storm.unit_type == "monster":
+					sdmg = minf(sdmg, 480.0)
+				SkillVFX.spawn_beam(arena, global_position + Vector3(0, 1.8, 0), best_storm.global_position + Vector3(0, 1.0, 0), 0.14, Color(0.45, 0.96, 1.0), 0.22)
+				SkillVFX.spawn_impact(arena, best_storm.global_position + Vector3.UP * 1.1, Vector3.UP, 1.0, "true", false)
+				best_storm.take_damage(self, sdmg, "true", false, "storm_lightning")
 		if storm_dragon_timer <= 0.0:
 			recalc_stats()
 	if arena and arena.get("training_no_cd") == true:
@@ -1267,8 +1304,7 @@ func _update_zhuge_orbs(dt: float) -> void:
 			zhuge_orbs -= 1
 			zhuge_orb_fire_timer = 0.36
 			var dmg := 130.0 + float(level) * 14.0 + ap * 0.36
-			var proj := Projectile.new()
-			arena.add_child(proj)
+			var proj := Projectile.acquire(arena)
 			proj.setup_targeted(arena, self, target, dmg, "magic", 18.5, Color(0.38, 0.88, 1.0), 0.24, false, "zhuge_orb")
 			_play_sfx("magic", -12.0, 0.08, 0.1)
 
@@ -1378,6 +1414,8 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 		if su.is_hero() or su.is_structure():
 			is_recalling = false
 			recall_timer = 0.0
+			if is_player and arena and arena.has_method("spawn_floating_text"):
+				arena.spawn_floating_text(global_position + Vector3(0, 2.4, 0), "回城被打断!", Color(1.0, 0.45, 0.35), 1.15)
 	if fountain_speed_timer > 0.0 and source != null and is_instance_valid(source) and source is HeroUnit and (source as HeroUnit).team != team:
 		fountain_speed_timer = 0.0
 
@@ -1497,8 +1535,7 @@ func perform_basic_attack(target: UnitBase) -> bool:
 			var zdmg := ad * dmg_mult + bonus_phys
 			if has_item_passive("doomsday") and not target.is_structure():
 				zdmg += minf(280.0, target.hp * 0.06)
-			var proj := Projectile.new()
-			arena.add_child(proj)
+			var proj := Projectile.acquire(arena)
 			proj.setup_targeted(arena, self, target, zdmg, "magic" if used_spellblade else "physical", 20.0, Color(0.42, 0.84, 1.0), 0.22, is_crit, "aa")
 			if red_buff_timer > 0.0 and not target.is_structure():
 				proj.slow_pct = 0.20
@@ -1514,8 +1551,7 @@ func perform_basic_attack(target: UnitBase) -> bool:
 			var dmg := (ad * (1.18 if turret_on else 1.0) + (target.max_hp * 0.02 if turret_on and not target.is_structure() else 0.0)) * dmg_mult + bonus_phys
 			if has_item_passive("doomsday") and not target.is_structure():
 				dmg += minf(280.0, target.hp * 0.06)
-			var proj := Projectile.new()
-			arena.add_child(proj)
+			var proj := Projectile.acquire(arena)
 			var col := Color(1.0, 0.48, 0.16) if turret_on else Color(1.0, 0.82, 0.28)
 			proj.setup_targeted(arena, self, target, dmg, "physical", 24.0 if turret_on else 26.0, col, 0.40 if turret_on else 0.22, is_crit, "huangzhong_cannon" if turret_on else "aa")
 			if turret_on:
@@ -1533,8 +1569,7 @@ func perform_basic_attack(target: UnitBase) -> bool:
 			var ddmg := ad * dmg_mult + bonus_phys
 			if has_item_passive("doomsday") and not target.is_structure():
 				ddmg += minf(280.0, target.hp * 0.06)
-			var proj := Projectile.new()
-			arena.add_child(proj)
+			var proj := Projectile.acquire(arena)
 			proj.setup_targeted(arena, self, target, ddmg, "magic" if used_spellblade else "physical", 20.0, Color(0.28, 0.92, 0.90), 0.23, is_crit, "aa")
 			if red_buff_timer > 0.0 and not target.is_structure():
 				proj.slow_pct = 0.20
@@ -1543,6 +1578,30 @@ func perform_basic_attack(target: UnitBase) -> bool:
 				proj.burn_dur = 2.0
 			_play_sfx("magic", -12.0)
 
+	if tyrant_buff_timer > 0.0:
+		try_trigger_tyrant_lightning(target)
+
+	return true
+
+
+func try_trigger_tyrant_lightning(primary_target: UnitBase) -> bool:
+	if tyrant_buff_timer <= 0.0 or _tyrant_bolt_cd > 0.0 or primary_target == null or not is_instance_valid(primary_target) or primary_target.is_structure() or arena == null:
+		return false
+	_tyrant_bolt_cd = 2.5
+	var bolt_dmg := 95.0 + float(level) * 14.0
+	var origin_pt := primary_target.global_position
+	if primary_target.alive:
+		SkillVFX.spawn_beam(arena, global_position + Vector3(0, 1.3, 0), origin_pt + Vector3(0, 1.0, 0), 0.12, Color(1.0, 0.86, 0.30), 0.18)
+		primary_target.take_damage(self, bolt_dmg, "magic", false, "tyrant_bolt")
+	var chained := 0
+	for u in arena.get_units_in_radius(origin_pt, 4.8, team, true, false):
+		if not is_instance_valid(u) or u == primary_target or not u.alive or u.is_structure():
+			continue
+		SkillVFX.spawn_beam(arena, origin_pt + Vector3(0, 1.0, 0), u.global_position + Vector3(0, 1.0, 0), 0.10, Color(1.0, 0.86, 0.30), 0.18)
+		u.take_damage(self, bolt_dmg * 0.70, "magic", false, "tyrant_bolt")
+		chained += 1
+		if chained >= 2:
+			break
 	return true
 
 
@@ -1556,8 +1615,7 @@ func _liubei_fire_pellets(target: UnitBase, is_crit: bool, dmg_mult: float, bonu
 		var pellet_dmg := (ad * 0.38 * dmg_mult) + (bonus_phys * 0.25)
 		if idx == 1 and has_item_passive("doomsday") and not target.is_structure():
 			pellet_dmg += minf(280.0, target.hp * 0.05)
-		var proj := Projectile.new()
-		arena.add_child(proj)
+		var proj := Projectile.acquire(arena)
 		proj.setup_linear(arena, self, global_position, pdir, attack_range + 1.2, 26.0, 0.72, pellet_dmg, "physical", Color(1.0, 0.82, 0.30), false, "liubei_pellet")
 		proj.is_crit = is_crit and idx == 1
 		if red_buff_timer > 0.0 and idx == 1:
@@ -1568,6 +1626,7 @@ func _liubei_fire_pellets(target: UnitBase, is_crit: bool, dmg_mult: float, bonu
 	liubei_passive_stacks = mini(12, liubei_passive_stacks + 1)
 	liubei_passive_timer = 5.0
 	recalc_stats()
+	SkillVFX.spawn_cast_flash(arena, global_position, dir, 0.90, Color(1.0, 0.85, 0.35))
 	_play_sfx("slash", -8.0)
 
 
@@ -1612,6 +1671,7 @@ func cast_skill(slot: int, target_pos: Vector3) -> bool:
 
 	if is_player and slot == 2 and not is_machao_recall and arena and arena.has_method("add_camera_shake"):
 		arena.call("add_camera_shake", 0.24, 0.22)
+	trigger_attack_anim()
 
 	match hero_id:
 		"liubei":
@@ -1641,6 +1701,7 @@ func _cast_liubei(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 			liubei_double_shot_timer = 3.5
 			liubei_speed_timer = 1.6
 			recalc_stats()
+			SkillVFX.spawn_cast_flash(arena, global_position, dir, 1.35, Color(1.0, 0.84, 0.28))
 			SkillVFX.spawn_ring(arena, global_position, 2.2, Color(1.0, 0.80, 0.25), 0.28)
 			_play_sfx("slash", -6.0)
 		1:
@@ -1670,8 +1731,8 @@ func _cast_guanyu(slot: int, rank: int, dir: Vector3, _target_pos: Vector3) -> v
 				recalc_stats()
 				_start_dash(dir, 16.0, 0.22, 0.0, 0.0, 0.0, 2.0)
 				var dmg := 340.0 + 75.0 * float(rank - 1) + ad * 1.45
-				var p := Projectile.new()
-				arena.add_child(p)
+				SkillVFX.spawn_cast_flash(arena, global_position, dir, 1.65, Color(0.28, 0.98, 0.58))
+				var p := Projectile.acquire(arena)
 				p.setup_linear(arena, self, global_position, dir, 8.2, 24.0, 2.2, dmg, "physical", Color(0.22, 0.95, 0.55), true, "guanyu_q")
 				SkillVFX.spawn_slash_arc(arena, global_position, dir, 7.8, 2.8, Color(0.24, 0.96, 0.56), 0.30)
 				_play_sfx("heavy_hit", -5.0)
@@ -1729,9 +1790,9 @@ func _cast_machao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 		0:
 			skill_cooldowns[0] = get_skill_cd_max(0)
 			var dmg := 250.0 + 55.0 * float(rank - 1) + ad * 1.0
-			var p := Projectile.new()
-			arena.add_child(p)
-			p.setup_linear(arena, self, global_position, dir, 10.5, 25.0, 1.25, dmg, "physical", Color(0.45, 0.95, 1.0), false, "machao_q")
+			SkillVFX.spawn_cast_flash(arena, global_position, dir, 1.35, Color(0.45, 0.96, 1.0))
+			var p := Projectile.acquire(arena)
+			p.setup_linear(arena, self, global_position, dir, 10.5, 25.0, 1.35, dmg, "physical", Color(0.45, 0.95, 1.0), false, "machao_q")
 			p.plant_spear_on_end = true
 			_play_sfx("spear", -6.0)
 		1:
@@ -1741,6 +1802,7 @@ func _cast_machao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 			var drop := global_position + dir * dist
 			drop = arena.resolve_unit_position(drop, 0.8, false)
 			var dmg := 240.0 + 52.0 * float(rank - 1) + ad * 0.95
+			SkillVFX.spawn_cast_flash(arena, global_position, dir, 1.05, Color(0.45, 0.96, 1.0))
 			var p := Projectile.new()
 			arena.add_child(p)
 			p.setup_delayed_aoe(arena, self, drop, 0.34, 2.5, dmg, "physical", Color(0.45, 0.95, 1.0), "machao_e")
@@ -1843,12 +1905,12 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 		0:
 			skill_cooldowns[0] = get_skill_cd_max(0)
 			var dmg := 240.0 + 48.0 * float(rank - 1) + ap * 0.52
+			SkillVFX.spawn_cast_flash(arena, global_position, dir, 1.50, Color(0.42, 0.90, 1.0))
 			var q_hits: Dictionary = {}
 			for ang in [-0.24, 0.0, 0.24]:
 				var wdir := dir.rotated(Vector3.UP, ang)
-				var p := Projectile.new()
-				arena.add_child(p)
-				p.setup_linear(arena, self, global_position, wdir, 9.5, 22.0, 1.15, dmg, "magic", Color(0.38, 0.85, 1.0), true, "zhuge_q")
+				var p := Projectile.acquire(arena)
+				p.setup_linear(arena, self, global_position, wdir, 9.5, 22.0, 1.25, dmg, "magic", Color(0.38, 0.88, 1.0), true, "zhuge_q")
 				p.shared_hit_counts = q_hits
 				p.multi_hit_falloff = 0.40
 			AudioSynth.play("magic", -6.0) if is_player else _play_sfx("magic", -6.0)
@@ -1863,6 +1925,7 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 			var dist := minf(diff.length(), 6.8)
 			var dest: Vector3 = arena.resolve_unit_position(origin_pos + dir * dist, unit_radius, false)
 			global_position = dest
+			SkillVFX.spawn_beam(arena, origin_pos + Vector3(0.0, 1.05, 0.0), dest + Vector3(0.0, 1.05, 0.0), 0.34, Color(0.42, 0.90, 1.0), 0.28)
 
 			var e_hit_units: Dictionary = {}
 			for center in [origin_pos, dest]:
@@ -1886,7 +1949,8 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 			zhuge_ult_target = lock_target
 			zhuge_ult_rank = rank
 			zhuge_ult_channel = 1.25
-			SkillVFX.spawn_ring(arena, lock_target.global_position, 2.0, Color(0.40, 0.90, 1.0), 0.8)
+			SkillVFX.spawn_ring(arena, lock_target.global_position, 2.2, Color(0.40, 0.90, 1.0), 0.9)
+			SkillVFX.spawn_beam(arena, global_position + Vector3(0.0, 1.35, 0.0), lock_target.global_position + Vector3(0.0, 1.25, 0.0), 0.14, Color(0.45, 0.92, 1.0), 0.70)
 			_play_sfx("ult", -6.0)
 
 
@@ -1911,9 +1975,10 @@ func _launch_zhuge_spirit_bomb() -> void:
 		zhuge_ult_target = null
 		return
 	var dmg := 420.0 + 125.0 * float(zhuge_ult_rank - 1) + ap * 0.72
-	var p := Projectile.new()
-	arena.add_child(p)
-	p.setup_targeted(arena, self, zhuge_ult_target, dmg, "magic", 21.0, Color(0.35, 0.90, 1.0), 0.55, false, "zhuge_ult")
+	var shot_dir := (zhuge_ult_target.global_position - global_position)
+	SkillVFX.spawn_cast_flash(arena, global_position, shot_dir, 1.8, Color(0.42, 0.94, 1.0))
+	var p := Projectile.acquire(arena)
+	p.setup_targeted(arena, self, zhuge_ult_target, dmg, "magic", 21.0, Color(0.35, 0.92, 1.0), 0.88, false, "zhuge_ult")
 	p.interceptable_hero = true
 	zhuge_ult_target = null
 	_play_sfx("magic", -4.0)
@@ -1936,6 +2001,7 @@ func _cast_huangzhong(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 			var dist := minf(diff.length(), 9.0)
 			var drop: Vector3 = arena.resolve_unit_position(global_position + dir * dist, 0.6, false)
 			var dmg := 230.0 + 50.0 * float(rank - 1) + ad * 0.90
+			SkillVFX.spawn_cast_flash(arena, global_position, dir, 1.15, Color(1.0, 0.60, 0.22))
 			var p := Projectile.new()
 			arena.add_child(p)
 			p.setup_delayed_aoe(arena, self, drop, 0.65, 2.4, dmg, "physical", Color(1.0, 0.52, 0.18), "huangzhong_e")
@@ -1985,8 +2051,8 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 						ah.daqiao_aura_timer = maxf(ah.daqiao_aura_timer, 2.2)
 						ah.recalc_stats()
 			var dmg := 240.0 + 50.0 * float(rank - 1) + ap * 0.65
-			var p := Projectile.new()
-			arena.add_child(p)
+			SkillVFX.spawn_cast_flash(arena, global_position, dir, 1.50, Color(0.30, 0.94, 0.95))
+			var p := Projectile.acquire(arena)
 			p.setup_linear(arena, self, global_position, dir, 9.5, 22.0, 1.8, dmg, "magic", Color(0.28, 0.90, 0.92), true, "daqiao_q")
 			p._callback_hit = func(hit_u: UnitBase):
 				if hit_u and is_instance_valid(hit_u) and hit_u.alive:
@@ -2245,6 +2311,8 @@ func on_hero_died(killer: Node3D) -> void:
 	tyrant_buff_timer = 0.0
 	overlord_buff_timer = 0.0
 	storm_dragon_timer = 0.0
+	_storm_bolt_tick = 0.0
+	_tyrant_bolt_cd = 0.0
 	support_aura_timer = 0.0
 	daqiao_gate_timer = 0.0
 	grievous_timer = 0.0
