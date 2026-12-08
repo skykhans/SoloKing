@@ -1080,9 +1080,17 @@ func _apply_unit_separation(dt: float) -> void:
 func on_unit_damaged(victim: UnitBase, attacker: UnitBase, amount: float, dmg_type: String, is_crit: bool, tag: String) -> void:
 	if tag == "burn" or tag == "thorns":
 		return
-	if attacker != null and attacker.is_hero() and victim.is_hero() and victim.is_visible_in_tree() and amount > 0.0:
-		var impact_color := Color("89c7e6") if dmg_type == "magic" else Color("f0ae6e")
-		SkillVFX.spawn_impact(self, victim.global_position + Vector3.UP * 1.48, impact_color, is_crit)
+	var show_impact := attacker == _player or (victim.is_hero() and attacker.is_hero()) or (victim == _player and attacker.is_structure())
+	if show_impact and amount > 0.0 and victim.is_visible_in_tree() and victim.is_visible_to(GameState.TEAM_BLUE):
+		var direction := victim.global_position - attacker.global_position
+		direction.y = 0.0
+		direction = direction.normalized()
+		var height := clampf(victim.unit_radius * 1.65, 0.84, 2.1)
+		var radius := clampf(victim.unit_radius * 1.65, 0.85, 1.45)
+		var impact_pos := victim.global_position + Vector3.UP * height
+		if victim.is_structure():
+			impact_pos = victim.global_position + Vector3.UP * 3.25 - direction * victim.unit_radius * 0.52
+		SkillVFX.spawn_impact(self, impact_pos, direction, radius, dmg_type, is_crit)
 	if victim.is_structure() and attacker != null and attacker.is_hero():
 		var tw_hit := victim as TowerUnit
 		if tw_hit.team == GameState.TEAM_BLUE:

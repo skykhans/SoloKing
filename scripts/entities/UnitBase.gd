@@ -414,16 +414,16 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 		if arena and arena.has_method("on_unit_damaged"):
 			arena.on_unit_damaged(self, src_u, final_dmg + absorbed, dmg_type, is_crit, tag)
 
-	if arena and arena.has_method("spawn_floating_text") and (final_dmg >= 12.0 or absorbed >= 20.0):
-		var col := Color(1.0, 0.35, 0.25)
+	if arena and arena.has_method("spawn_floating_text") and (final_dmg >= 12.0 or absorbed >= 20.0) and is_visible_to(GameState.TEAM_BLUE):
+		var col := Color("ffc09c")
 		if dmg_type == "magic":
-			col = Color(0.55, 0.72, 1.0)
+			col = Color("a8e7ff")
 		elif dmg_type == "true":
-			col = Color(1.0, 0.96, 0.92)
+			col = Color("fff4de")
 		if is_crit:
-			col = Color(1.0, 0.82, 0.20)
+			col = Color("ffdf80")
 		var label_str := ("暴击 " if is_crit else "") + "-%d" % int(round(final_dmg + absorbed))
-		arena.spawn_floating_text(global_position + Vector3(randf_range(-0.4, 0.4), 2.1, 0), label_str, col, 1.25 if is_crit else 1.0)
+		arena.spawn_floating_text(global_position + Vector3(randf_range(-0.4, 0.4), 2.1, 0), label_str, col, 1.42 if is_crit else 1.0)
 
 	if hp <= 0.0:
 		hp = 0.0

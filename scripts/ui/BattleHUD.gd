@@ -1413,11 +1413,17 @@ func _draw_overhead_layer() -> void:
 			if cam.is_position_behind(wp):
 				continue
 			var sp := cam.unproject_position(wp)
-			var alpha: float = clampf(1.0 - float(ft["age"]) / float(ft["dur"]), 0.0, 1.0)
+			var progress := float(ft["age"]) / float(ft["dur"])
+			var alpha := 1.0 - smoothstep(0.30, 1.0, progress)
 			var c: Color = ft["color"]
 			c.a = alpha
-			var fsz := int(round(14.0 * float(ft["scale"])))
-			_overhead_layer.draw_string(font, sp + Vector2(-18, 0), ft["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, c)
+			var pop := 1.0 + 0.24 * (1.0 - smoothstep(0.0, 0.27, progress))
+			var fsz := roundi(16.0 * float(ft["scale"]) * pop)
+			var text: String = ft["text"]
+			var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
+			var origin := sp - Vector2(width * 0.5, 0.0)
+			_overhead_layer.draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, 5, Color(0.08, 0.055, 0.035, alpha))
+			_overhead_layer.draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, c)
 
 
 func _draw_bar(pos: Vector2, sz: Vector2, pct: float, col: Color) -> void:

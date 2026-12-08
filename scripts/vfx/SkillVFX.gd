@@ -5,7 +5,8 @@ extends RefCounted
 static var _torus_mesh: TorusMesh = null
 static var _sphere_mesh: SphereMesh = null
 static var _slash_mesh: ArrayMesh
-static var _impact_mesh: ArrayMesh
+static var _impact_mesh: QuadMesh
+static var _impact_shader: Shader
 static var _aoe_mesh: PlaneMesh
 static var _aoe_shader: Shader
 
@@ -151,36 +152,86 @@ static func spawn_slash_arc(arena: Node3D, pos: Vector3, dir: Vector3, length: f
 	tw.chain().tween_callback(blade.queue_free)
 
 
-static func spawn_impact(arena: Node3D, pos: Vector3, col: Color, critical: bool) -> void:
+static func spawn_impact(arena: Node3D, pos: Vector3, direction: Vector3, radius: float, damage_type: String, critical: bool) -> void:
 	if _impact_mesh == null:
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i in 7:
-			var angle := float(i) * TAU / 7.0
-			var ray := Vector3(sin(angle), 0.34 + cos(angle * 2.0) * 0.37, cos(angle))
-			var side := Vector3(ray.z, 0.0, -ray.x) * 0.13
-			var base := ray * 0.42
-			var tip := ray * (1.06 if i % 2 == 0 else 0.74)
-			var edge := Color(0.85, 0.85, 0.85, 0.0)
-			var rear := ray * 0.10
-			surface.add_triangle_fan(PackedVector3Array([base, rear, base - side, tip, base + side, rear]),
-				PackedVector2Array(), PackedColorArray([Color.WHITE, edge, edge, edge, edge, edge]))
-		_impact_mesh = surface.commit()
+		_impact_mesh = QuadMesh.new()
+		_impact_mesh.size = Vector2(2.0, 2.0)
+		_impact_shader = Shader.new()
+		_impact_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, shadows_disabled, fog_disabled;
+
+uniform vec4 tint : source_color;
+uniform vec3 hit_direction;
+uniform float progress = 0.0;
+uniform bool magic;
+uniform bool critical;
+varying vec2 screen_direction;
+
+void vertex() {
+	vec3 projected = mat3(VIEW_MATRIX) * hit_direction;
+	screen_direction = vec2(projected.x, -projected.y);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		INV_VIEW_MATRIX[0] * length(MODEL_MATRIX[0].xyz),
+		INV_VIEW_MATRIX[1] * length(MODEL_MATRIX[1].xyz),
+		INV_VIEW_MATRIX[2],
+		MODEL_MATRIX[3]);
+	VERTEX.z += 0.55;
+}
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	vec2 axis = normalize(screen_direction + vec2(0.001, 0.0));
+	vec2 slash = vec2(dot(p, axis), dot(p, vec2(-axis.y, axis.x)));
+	float distance_to_center = length(p);
+	float flare = 1.0 - smoothstep(0.06, 0.66, progress);
+	float center = (1.0 - smoothstep(0.025, 0.17, distance_to_center)) * flare;
+	float blade = 1.0 - smoothstep(0.04, 0.12, abs(slash.y) + 0.16 * abs(slash.x));
+	blade *= (1.0 - smoothstep(0.48, 0.69, abs(slash.x))) * flare;
+	float glow = (1.0 - smoothstep(0.04, 0.39, distance_to_center)) * flare;
+	float edge = mix(0.25, 0.80, progress);
+	float angle = atan(slash.y, slash.x);
+	float segments = smoothstep(-0.42, 0.48, cos(3.0 * angle + progress * 2.3));
+	float halo = (1.0 - smoothstep(0.015, 0.061, abs(distance_to_center - edge))) * segments;
+	halo *= magic || critical ? 0.63 : 0.0;
+	float rays = 0.0;
+	for (int i = 0; i < 6; i++) {
+		float heading = float(i) * 1.0472 + 0.21;
+		vec2 spark_axis = vec2(cos(heading), sin(heading));
+		vec2 position = slash - spark_axis * (edge * (0.87 + 0.13 * cos(float(i) * 2.4)));
+		float lengthwise = dot(position, spark_axis);
+		float crosswise = dot(position, vec2(-spark_axis.y, spark_axis.x));
+		float shard = abs(lengthwise) * 5.0 + abs(crosswise) * 19.0;
+		rays = max(rays, 1.0 - smoothstep(0.35, 0.90, shard));
+	}
+	float hot = max(center, max(blade * (magic ? 0.42 : 0.84), rays * 0.74));
+	ALBEDO = mix(tint.rgb, vec3(1.0, 0.94, 0.79), hot * 0.75);
+	ALPHA = max(hot, max(halo, glow * 0.43)) * (1.0 - smoothstep(0.24, 1.0, progress));
+}
+"""
 
 	var spark := MeshInstance3D.new()
 	spark.mesh = _impact_mesh
 	spark.position = pos
 	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := _make_fx_mat(col.lerp(Color("fff1d6"), 0.65), 1.0, 0.0, true)
+	var tint := Color("ffb778")
+	match damage_type:
+		"magic":
+			tint = Color("69c9f5")
+		"true":
+			tint = Color("fff2d2")
+	var mat := ShaderMaterial.new()
+	mat.shader = _impact_shader
+	mat.set_shader_parameter("tint", Color("ffd36b") if critical else tint)
+	mat.set_shader_parameter("hit_direction", direction)
+	mat.set_shader_parameter("magic", damage_type == "magic")
+	mat.set_shader_parameter("critical", critical)
 	spark.material_override = mat
-	var size := 1.44 if critical else 1.15
-	spark.scale = Vector3.ONE * size * 0.78
+	spark.scale = Vector3.ONE * radius * (1.45 if critical else 1.0)
 	arena.add_child(spark)
-	var tw := arena.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(spark, "scale", Vector3.ONE * size, 0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(mat, "albedo_color:a", 0.0, 0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.chain().tween_callback(spark.queue_free)
+	var tw := spark.create_tween()
+	tw.tween_method(func(progress: float) -> void: mat.set_shader_parameter("progress", progress), 0.0, 1.0, 0.31 if critical else 0.23)
+	tw.tween_callback(spark.queue_free)
 
 
 static func spawn_beam(arena: Node3D, from_pos: Vector3, to_pos: Vector3, width: float, col: Color, duration: float = 0.22) -> void:
