@@ -211,6 +211,7 @@ func _build_layout() -> void:
 	sv.add_child(pedestal)
 
 	_preview_pivot = Node3D.new()
+	_preview_pivot.rotation.y = -0.55
 	sv.add_child(_preview_pivot)
 
 	# 右栏：技能详情 + 召唤师技能 + 开始战斗

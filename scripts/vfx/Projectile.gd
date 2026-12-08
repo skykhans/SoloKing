@@ -278,14 +278,14 @@ func _apply_hit(target: UnitBase) -> void:
 			actual_dmg *= 0.6
 
 	var was_alive := target.alive
-	target.take_damage(owner_unit, actual_dmg, dmg_type, is_crit, tag)
+	var safe_owner: Node3D = owner_unit if (owner_unit != null and is_instance_valid(owner_unit)) else null
+	target.take_damage(safe_owner, actual_dmg, dmg_type, is_crit, tag)
 	if slow_dur > 0.0 and target.alive:
 		target.apply_slow(slow_pct, slow_dur)
 	if stun_dur > 0.0 and target.alive:
 		target.apply_stun(stun_dur)
 
-	if owner_unit != null and is_instance_valid(owner_unit):
-		if owner_unit.has_method("on_projectile_landed"):
-			owner_unit.call("on_projectile_landed", target, tag, was_alive and not target.alive)
+	if safe_owner != null and safe_owner.has_method("on_projectile_landed"):
+		safe_owner.call("on_projectile_landed", target, tag, was_alive and not target.alive)
 	if _callback_hit.is_valid():
 		_callback_hit.call(target)

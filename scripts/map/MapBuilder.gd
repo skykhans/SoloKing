@@ -27,19 +27,24 @@ static func build_map(parent: Node3D, config: Dictionary) -> Dictionary:
 	var river_mat := HeroMeshFactory.make_mat(Color(0.12, 0.42, 0.62, 0.88), 0.18, 0.2, 0.25, 0.88)
 
 	if mode == "5v5":
-		# 河道（沿 x = z 对角斜穿地图）
+		# 河道（沿 x = z 从左上 -62,-62 到右下 +62,+62）
 		var river_len := sqrt(pow(half_x * 2.0, 2.0) + pow(half_z * 2.0, 2.0))
-		_add_plane_box(env_node, Vector3(9.5, 0.08, river_len), Vector3(0.0, 0.015, 0.0), river_mat, Vector3(0.0, -45.0, 0.0))
+		_add_plane_box(env_node, Vector3(9.5, 0.08, river_len), Vector3(0.0, 0.015, 0.0), river_mat, Vector3(0.0, 45.0, 0.0))
 
-		# 上路、下路、中路石板大道
+		# 上路、下路石板大道
 		_add_plane_box(env_node, Vector3(8.5, 0.07, 108.0), Vector3(-50.0, 0.02, 0.0), road_mat, Vector3.ZERO)
 		_add_plane_box(env_node, Vector3(108.0, 0.07, 8.5), Vector3(0.0, 0.02, -50.0), road_mat, Vector3.ZERO)
 		_add_plane_box(env_node, Vector3(8.5, 0.07, 108.0), Vector3(50.0, 0.02, 0.0), road_mat, Vector3.ZERO)
 		_add_plane_box(env_node, Vector3(108.0, 0.07, 8.5), Vector3(0.0, 0.02, 50.0), road_mat, Vector3.ZERO)
-		# 中路对角石道
-		_add_plane_box(env_node, Vector3(8.5, 0.08, 138.0), Vector3(0.0, 0.03, 0.0), road_mat, Vector3(0.0, 45.0, 0.0))
-		# 河道中路石桥装饰边栏
-		_add_plane_box(env_node, Vector3(10.2, 0.28, 12.0), Vector3(0.0, 0.14, 0.0), trim_mat, Vector3(0.0, 45.0, 0.0))
+		# 中路对角石道（沿 x = -z 从蓝方左下 -50,+50 到红方右上 +50,-50）
+		_add_plane_box(env_node, Vector3(8.5, 0.08, 138.0), Vector3(0.0, 0.03, 0.0), road_mat, Vector3(0.0, -45.0, 0.0))
+		# 河道三处石桥面与低矮雕石栏杆（中路、上路拐角、下路拐角）
+		_add_plane_box(env_node, Vector3(9.6, 0.10, 12.5), Vector3(0.0, 0.04, 0.0), trim_mat, Vector3(0.0, -45.0, 0.0))
+		var rail_off := Vector3(4.6, 0.0, 0.0).rotated(Vector3.UP, deg_to_rad(-45.0))
+		_add_plane_box(env_node, Vector3(0.5, 0.55, 12.5), Vector3(rail_off.x, 0.28, rail_off.z), trim_mat, Vector3(0.0, -45.0, 0.0))
+		_add_plane_box(env_node, Vector3(0.5, 0.55, 12.5), Vector3(-rail_off.x, 0.28, -rail_off.z), trim_mat, Vector3(0.0, -45.0, 0.0))
+		_add_plane_box(env_node, Vector3(11.0, 0.10, 11.0), Vector3(-50.0, 0.04, -50.0), trim_mat, Vector3.ZERO)
+		_add_plane_box(env_node, Vector3(11.0, 0.10, 11.0), Vector3(50.0, 0.04, 50.0), trim_mat, Vector3.ZERO)
 	else:
 		# 1v1 墨家机关道宽阔石桥
 		_add_plane_box(env_node, Vector3(half_x * 2.0, 0.08, 14.0), Vector3(0.0, 0.02, 0.0), road_mat, Vector3.ZERO)

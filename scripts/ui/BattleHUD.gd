@@ -56,6 +56,7 @@ var _summoner_btn: Button
 # 右下角技能盘
 var _skill_btns: Array[Button] = []
 var _skill_cd_lbls: Array[Label] = []
+var _skill_charge_lbls: Array[Label] = []
 var _skill_up_btns: Array[Button] = []
 var _skill_rank_lbls: Array[Label] = []
 var _atk_btn: Button
@@ -306,8 +307,8 @@ func _build_bottom_center() -> void:
 	panel.anchor_right = 0.5
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
-	panel.offset_left = -255
-	panel.offset_right = 200
+	panel.offset_left = -285
+	panel.offset_right = 175
 	panel.offset_top = -132
 	panel.offset_bottom = -10
 	_root.add_child(panel)
@@ -452,9 +453,14 @@ func _build_bottom_right() -> void:
 	br.add_child(_tower_btn)
 
 	var skill_positions: Array[Vector2] = [
-		Vector2(100, 170), # Q 一技能
-		Vector2(128, 86),  # E 二技能
-		Vector2(204, 16),  # R 大招
+		Vector2(66, 174),  # Q 一技能
+		Vector2(126, 94),  # E 二技能
+		Vector2(216, 12),  # R 大招
+	]
+	var upgrade_offsets: Array[Vector2] = [
+		Vector2(-24, -22),
+		Vector2(-24, -22),
+		Vector2(-24, -22),
 	]
 	var keys := ["Q", "E", "R"]
 	for i in 3:
@@ -482,6 +488,16 @@ func _build_bottom_right() -> void:
 		sbtn.add_child(cd_lbl)
 		_skill_cd_lbls.append(cd_lbl)
 
+		var charge_lbl := Label.new()
+		charge_lbl.position = Vector2(44, 3)
+		charge_lbl.size = Vector2(26, 16)
+		charge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		charge_lbl.add_theme_font_size_override("font_size", 11)
+		charge_lbl.add_theme_color_override("font_color", Color(0.45, 0.94, 1.0))
+		charge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sbtn.add_child(charge_lbl)
+		_skill_charge_lbls.append(charge_lbl)
+
 		var rank_lbl := Label.new()
 		rank_lbl.position = Vector2(4, 54)
 		rank_lbl.size = Vector2(66, 18)
@@ -493,8 +509,8 @@ func _build_bottom_right() -> void:
 
 		var up_btn := Button.new()
 		up_btn.text = "+%s" % keys[i]
-		up_btn.position = pos + Vector2(18, -26)
-		up_btn.size = Vector2(38, 22)
+		up_btn.position = pos + upgrade_offsets[i]
+		up_btn.size = Vector2(36, 22)
 		up_btn.add_theme_font_size_override("font_size", 11)
 		up_btn.add_theme_color_override("font_color", Color(1.0, 0.92, 0.30))
 		up_btn.visible = false
@@ -850,22 +866,43 @@ func _refresh_shop_items() -> void:
 		var is_rec := rec_list.has(id)
 		var owned := _player.equipment.has(id)
 		var affordable := _player.can_buy_item(id)
-
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(226, 74)
-		btn.clip_text = false
 		var tag := "【推荐】" if is_rec else ""
 		var status := " (已拥有)" if owned else (" · %d金" % int(item["cost"]))
-		btn.text = "%s%s%s\n%s" % [tag, item["name"], status, item["desc"]]
-		btn.add_theme_font_size_override("font_size", 11)
+
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(226, 86)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.disabled = owned or not affordable
-		if is_rec and not owned:
-			btn.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
 		btn.pressed.connect(func():
 			if _player.buy_item(id):
 				_refresh_shop_items()
 		)
 		_shop_grid.add_child(btn)
+
+		var card_vb := VBoxContainer.new()
+		card_vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+		card_vb.offset_left = 8
+		card_vb.offset_right = -8
+		card_vb.offset_top = 6
+		card_vb.offset_bottom = -6
+		card_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_vb.add_theme_constant_override("separation", 2)
+		btn.add_child(card_vb)
+
+		var title_lbl := Label.new()
+		title_lbl.text = "%s%s%s" % [tag, item["name"], status]
+		title_lbl.add_theme_font_size_override("font_size", 13)
+		title_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36) if is_rec and not owned else Color(0.95, 0.94, 0.88))
+		title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_vb.add_child(title_lbl)
+
+		var desc_lbl := Label.new()
+		desc_lbl.text = item["desc"]
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.add_theme_font_size_override("font_size", 11)
+		desc_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90))
+		desc_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_vb.add_child(desc_lbl)
 
 	for i in _player.equipment.size():
 		var eq_id := _player.equipment[i]
@@ -1008,11 +1045,14 @@ func _update_player_hud() -> void:
 		var rank := _player.skill_levels[i]
 		_skill_rank_lbls[i].text = "Lv.%d" % rank if rank > 0 else "未学"
 		_skill_up_btns[i].visible = _player.can_upgrade_skill(i)
+		_skill_charge_lbls[i].text = ""
 		if _player.hero_id == "zhugeliang" and i == 1:
-			_skill_cd_lbls[i].text = "%d次" % _player.zhuge_e_charges
+			_skill_charge_lbls[i].text = "x%d" % _player.zhuge_e_charges
+			_skill_cd_lbls[i].text = "%.1f" % _player.zhuge_e_recharge if _player.zhuge_e_charges == 0 else ""
 			_skill_btns[i].disabled = not _player.can_cast_skill(i)
 		elif _player.hero_id == "machao" and i == 2 and _player.machao_ult_timer > 0.0:
-			_skill_cd_lbls[i].text = "收%d" % _player.machao_recall_charges
+			_skill_charge_lbls[i].text = "收%d" % _player.machao_recall_charges
+			_skill_cd_lbls[i].text = ""
 			_skill_btns[i].disabled = not _player.can_cast_skill(i)
 		elif cd > 0.05:
 			_skill_cd_lbls[i].text = "%.1f" % cd

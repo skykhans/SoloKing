@@ -170,35 +170,42 @@ static func _build_guanyu(body: Node3D, skin: Material, gold: Material, steel: M
 	var horse := Node3D.new()
 	horse.name = "Mount"
 	body.add_child(horse)
-	_add_box(horse, Vector3(0.68, 0.56, 1.55), Vector3(0.0, 0.82, 0.0), horse_mat)
+	_add_box(horse, Vector3(0.68, 0.54, 1.52), Vector3(0.0, 0.80, 0.0), horse_mat)
+	_add_box(horse, Vector3(0.74, 0.14, 0.68), Vector3(0.0, 1.10, 0.04), gold)
 	# 四腿
-	_add_cyl(horse, 0.09, 0.07, 0.72, Vector3(-0.24, 0.36, -0.52), horse_mat)
-	_add_cyl(horse, 0.09, 0.07, 0.72, Vector3(0.24, 0.36, -0.52), horse_mat)
-	_add_cyl(horse, 0.09, 0.07, 0.72, Vector3(-0.24, 0.36, 0.52), horse_mat)
-	_add_cyl(horse, 0.09, 0.07, 0.72, Vector3(0.24, 0.36, 0.52), horse_mat)
+	_add_cyl(horse, 0.09, 0.07, 0.70, Vector3(-0.24, 0.35, -0.52), horse_mat)
+	_add_cyl(horse, 0.09, 0.07, 0.70, Vector3(0.24, 0.35, -0.52), horse_mat)
+	_add_cyl(horse, 0.09, 0.07, 0.70, Vector3(-0.24, 0.35, 0.52), horse_mat)
+	_add_cyl(horse, 0.09, 0.07, 0.70, Vector3(0.24, 0.35, 0.52), horse_mat)
 	# 马首与烈焰鬃毛
-	_add_box(horse, Vector3(0.28, 0.55, 0.34), Vector3(0.0, 1.24, -0.72), horse_mat, Vector3(28, 0, 0))
-	_add_box(horse, Vector3(0.24, 0.26, 0.48), Vector3(0.0, 1.42, -0.98), horse_mat, Vector3(-18, 0, 0))
+	_add_box(horse, Vector3(0.26, 0.54, 0.32), Vector3(0.0, 1.24, -0.72), horse_mat, Vector3(26, 0, 0))
+	_add_box(horse, Vector3(0.22, 0.24, 0.48), Vector3(0.0, 1.44, -0.96), horse_mat, Vector3(-16, 0, 0))
+	_add_box(horse, Vector3(0.10, 0.42, 0.20), Vector3(0.0, 1.42, -0.60), mane_mat, Vector3(20, 0, 0))
 	_add_box(horse, Vector3(0.14, 0.42, 0.60), Vector3(0.0, 1.18, 0.92), mane_mat, Vector3(-35, 0, 0), "TailFlame")
 
 	# 关羽骑姿躯干
-	_add_cyl(body, 0.32, 0.40, 0.86, Vector3(0.0, 1.48, 0.05), green_robe)
-	_add_box(body, Vector3(0.76, 0.24, 0.44), Vector3(0.0, 1.76, 0.05), gold)
-	_add_box(body, Vector3(0.56, 0.16, 0.42), Vector3(0.0, 1.32, 0.05), trim)
+	_add_cyl(body, 0.32, 0.40, 0.86, Vector3(0.0, 1.50, 0.05), green_robe)
+	_add_box(body, Vector3(0.76, 0.24, 0.44), Vector3(0.0, 1.78, 0.05), gold)
+	_add_box(body, Vector3(0.56, 0.16, 0.42), Vector3(0.0, 1.34, 0.05), trim)
 	# 红脸、绿巾、长须
 	var red_face := make_mat(Color(0.86, 0.42, 0.34), 0.6, 0.0)
-	_add_sphere(body, 0.23, Vector3(0.0, 2.08, 0.04), red_face)
-	_add_cyl(body, 0.24, 0.25, 0.20, Vector3(0.0, 2.24, 0.04), green_robe)
-	_add_box(body, Vector3(0.18, 0.48, 0.10), Vector3(0.0, 1.78, -0.18), beard_mat)
+	_add_sphere(body, 0.23, Vector3(0.0, 2.10, 0.04), red_face)
+	_add_cyl(body, 0.24, 0.25, 0.20, Vector3(0.0, 2.26, 0.04), green_robe)
+	_add_box(body, Vector3(0.18, 0.48, 0.10), Vector3(0.0, 1.80, -0.18), beard_mat)
 
-	# 青龙偃月刀
+	# 青龙偃月刀（整刀沿BladeMount局部Y轴对齐，确保刀杆、金箍与偃月刀刃严丝合缝）
 	var weapon := Node3D.new()
 	weapon.name = "WeaponPivot"
-	weapon.position = Vector3(0.46, 1.72, 0.0)
+	weapon.position = Vector3(0.52, 1.72, 0.0)
+	weapon.rotation_degrees = Vector3(0, -10, -12)
 	body.add_child(weapon)
-	_add_cyl(weapon, 0.05, 0.05, 2.35, Vector3(0.0, 0.15, -0.45), dark, Vector3(58, 0, 0))
-	_add_box(weapon, Vector3(0.08, 0.34, 0.85), Vector3(0.0, 0.82, -1.42), jade_blade, Vector3(58, 0, 0))
-	_add_box(weapon, Vector3(0.14, 0.16, 0.18), Vector3(0.0, 0.56, -1.04), gold, Vector3(58, 0, 0))
+	var blade_mount := Node3D.new()
+	blade_mount.position = Vector3(0.0, 0.25, -0.35)
+	blade_mount.rotation_degrees = Vector3(45, 0, 0)
+	weapon.add_child(blade_mount)
+	_add_cyl(blade_mount, 0.05, 0.05, 2.30, Vector3(0.0, 0.0, 0.0), dark)
+	_add_box(blade_mount, Vector3(0.16, 0.16, 0.18), Vector3(0.0, 1.12, 0.0), gold)
+	_add_box(blade_mount, Vector3(0.09, 0.86, 0.34), Vector3(0.0, 1.56, -0.06), jade_blade)
 
 
 static func _build_machao(body: Node3D, skin: Material, gold: Material, steel: Material, dark: Material, trim: Material) -> void:
