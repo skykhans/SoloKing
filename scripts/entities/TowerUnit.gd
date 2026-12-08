@@ -54,7 +54,7 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_tier: int, p_name: St
 	hp = max_hp
 	hp_regen = 24.0 if p_tier == 3 else 0.0
 
-	visual_root = HeroMeshFactory.build_tower_visual(team, p_tier == 3)
+	visual_root = HeroMeshFactory.build_tower_visual(team, tier)
 	add_child(visual_root)
 	_crystal_core = visual_root.find_child("CrystalCore", true, false)
 	_crystal_ring = visual_root.find_child("CrystalRing", true, false)
@@ -86,6 +86,17 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_tier: int, p_name: St
 	_lock_beam.material_override = _lock_mat
 	_lock_beam.visible = false
 	add_child(_lock_beam)
+
+
+func play_collapse() -> void:
+	hide()
+	var wreck := visual_root
+	visual_root = null
+	wreck.reparent(arena)
+	var tween := wreck.create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_property(wreck, "position:y", wreck.position.y - 5.6, 0.72)
+	tween.tween_property(wreck, "rotation_degrees", Vector3(22, 0, -16), 0.72).set_ease(Tween.EASE_OUT)
+	tween.chain().tween_callback(wreck.queue_free)
 
 
 func notify_hero_aggro(offender: UnitBase) -> void:
@@ -231,10 +242,12 @@ func _fire_tower_shot(target: UnitBase) -> void:
 		hero_hit_streak = 0
 
 	var col := Color(0.30, 0.78, 1.0) if team == GameState.TEAM_BLUE else Color(1.0, 0.30, 0.24)
+	var muzzle_pos := global_position + Vector3(0.0, 4.1 if tier < 3 else 3.2, 0.0)
+	SkillVFX.spawn_burst_orb(arena, muzzle_pos, 0.55, col, 0.18)
 	var proj := Projectile.new()
 	arena.add_child(proj)
 	proj.setup_targeted(arena, self, target, dmg, "physical", 22.0, col, 0.38, false, "tower")
-	proj.global_position = global_position + Vector3(0.0, 4.1 if tier < 3 else 3.2, 0.0)
+	proj.global_position = muzzle_pos
 	AudioSynth.play("tower_shot", -11.0, 0.05, 0.25)
 
 

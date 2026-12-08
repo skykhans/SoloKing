@@ -40,7 +40,7 @@ func _draw() -> void:
 	var pressed_down := button_pressed and not disabled
 
 	# 外金环与底座
-	var base_col := Color(0.10, 0.14, 0.22, 0.94)
+	var base_col := Color(0.07, 0.13, 0.12, 0.96)
 	if is_primary:
 		base_col = Color(0.22, 0.12, 0.10, 0.95)
 	if pressed_down:
@@ -64,11 +64,11 @@ func _draw() -> void:
 			pts.append(center + Vector2(cos(a), sin(a)) * (r * 0.92))
 		draw_colored_polygon(pts, Color(0.02, 0.03, 0.06, 0.72))
 
-	var rim_col := Color(0.96, 0.78, 0.30) if not disabled else Color(0.40, 0.38, 0.35, 0.6)
+	var rim_col := Color("d0ae75") if not disabled else Color(0.40, 0.38, 0.35, 0.6)
 	if hovered:
 		rim_col = Color(1.0, 0.94, 0.55)
-	draw_arc(center, r, 0.0, TAU, 36, rim_col, 2.6)
-	draw_arc(center, r * 0.86, 0.0, TAU, 32, accent_color if not disabled else Color(0.3, 0.3, 0.3, 0.4), 1.4)
+	draw_arc(center, r, 0.0, TAU, 56, rim_col, 1.6, true)
+	draw_arc(center, r * 0.85, -PI * 0.82, -PI * 0.18, 24, accent_color if not disabled else Color(0.3, 0.3, 0.3, 0.4), 2.2, true)
 
 	var font := GameState.get_ui_font()
 	if font == null:

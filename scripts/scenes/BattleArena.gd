@@ -43,6 +43,7 @@ var _blue_overlord_waves: int = 0
 var _red_overlord_waves: int = 0
 var _blue_destroyed_tier2: Dictionary = {"TOP": false, "MID": false, "BOT": false}
 var _red_destroyed_tier2: Dictionary = {"TOP": false, "MID": false, "BOT": false}
+var _macro_timer: float = 12.0
 
 
 func _ready() -> void:
@@ -64,9 +65,11 @@ func _ready() -> void:
 
 	_skill_indicator = SkillIndicator.new()
 	add_child(_skill_indicator)
+	_cam_locked = GameState.camera_lock_default
 
 	_hud.show_banner("敌军还有3秒到达战场 · 全军出击！", 3.2, Color(1.0, 0.88, 0.36))
 	AudioSynth.play("gong", -8.0)
+	AudioSynth.sync_bgm_state()
 
 
 func _setup_environment_and_camera() -> void:
@@ -74,26 +77,26 @@ func _setup_environment_and_camera() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.12, 0.22, 0.38)
-	sky_mat.sky_horizon_color = Color(0.38, 0.48, 0.56)
-	sky_mat.ground_bottom_color = Color(0.08, 0.12, 0.16)
-	sky_mat.ground_horizon_color = Color(0.24, 0.30, 0.34)
+	sky_mat.sky_top_color = Color("3e575b")
+	sky_mat.sky_horizon_color = Color("8f9680")
+	sky_mat.ground_bottom_color = Color("192826")
+	sky_mat.ground_horizon_color = Color("53665b")
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.42, 0.48, 0.58)
-	env.ambient_light_energy = 1.05
+	env.ambient_light_color = Color("a4b4a6")
+	env.ambient_light_energy = 0.72
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.22, 0.30, 0.40)
-	env.fog_density = 0.0022
+	env.fog_light_color = Color("6b8276")
+	env.fog_density = 0.006
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-52.0, 34.0, 0.0)
-	sun.light_energy = 1.48
-	sun.light_color = Color(1.0, 0.95, 0.84)
+	sun.rotation_degrees = Vector3(-47.0, 36.0, 0.0)
+	sun.light_energy = 1.24
+	sun.light_color = Color("ffe2b7")
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 58.0
@@ -101,8 +104,8 @@ func _setup_environment_and_camera() -> void:
 
 	var fill_light := DirectionalLight3D.new()
 	fill_light.rotation_degrees = Vector3(-35.0, -140.0, 0.0)
-	fill_light.light_energy = 0.42
-	fill_light.light_color = Color(0.45, 0.68, 1.0)
+	fill_light.light_energy = 0.26
+	fill_light.light_color = Color("8bbdc3")
 	add_child(fill_light)
 
 	_camera = Camera3D.new()
@@ -183,7 +186,7 @@ func _spawn_heroes() -> void:
 		ai.setup(enemy, self)
 		_heroes.append(enemy)
 	else:
-		# 5v5: 玩家选1位，其余4位三国名将分别协同分路，红方镜像五虎军团
+		# 5v5: 玩家选1位，其余4位分路按最佳阵容自动补齐（5蓝 vs 5红）
 		var lane_pool: Array[String] = ["TOP", "JUNGLE", "MID", "BOT", "BOT"]
 		var preferred_lanes := {
 			"guanyu": "TOP",
@@ -191,6 +194,8 @@ func _spawn_heroes() -> void:
 			"zhugeliang": "MID",
 			"machao": "BOT",
 			"zhangfei": "BOT",
+			"huangzhong": "BOT",
+			"daqiao": "BOT",
 		}
 		var player_lane: String = preferred_lanes.get(player_id, "MID")
 		var player_offset := Vector3(1.5, 0.0, -1.5)
@@ -205,18 +210,15 @@ func _spawn_heroes() -> void:
 			remaining_lanes.append(l)
 		remaining_lanes.erase(player_lane)
 
-		var other_ids: Array[String] = []
-		for hid in HeroData.HERO_ORDER:
-			if hid != player_id:
-				other_ids.append(hid)
+		var other_ids: Array[String] = _pick_team_mates(player_id, remaining_lanes)
 
-		for idx in other_ids.size():
+		for idx in remaining_lanes.size():
 			var hid := other_ids[idx]
 			var lane := remaining_lanes[idx]
 			var off := Vector3(float(idx - 1) * 1.6, 0.0, -float(idx) * 1.1)
 			var ally := HeroUnit.new()
 			add_child(ally)
-			var sum_id := "smite" if lane == "JUNGLE" else ("heal" if hid == "zhangfei" else "flash")
+			var sum_id := "smite" if lane == "JUNGLE" else ("heal" if (hid == "zhangfei" or hid == "daqiao") else "flash")
 			ally.setup(self, hid, GameState.TEAM_BLUE, false, lane, sum_id, blue_fountain + off)
 			var ai := HeroAI.new()
 			ally.add_child(ai)
@@ -224,15 +226,15 @@ func _spawn_heroes() -> void:
 			ai.setup(ally, self)
 			_heroes.append(ally)
 
-		# 红方五虎演武阵营
-		var red_order := HeroData.HERO_ORDER
+		# 红方五虎均衡阵营
+		var red_order: Array[String] = ["guanyu", "liubei", "zhugeliang", "huangzhong", "daqiao"]
 		for idx in red_order.size():
 			var hid := red_order[idx]
-			var lane: String = preferred_lanes.get(hid, lane_pool[idx])
+			var lane: String = lane_pool[idx]
 			var off := Vector3(-float(idx - 2) * 1.5, 0.0, float(idx - 1) * 1.1)
 			var foe := HeroUnit.new()
 			add_child(foe)
-			var sum_id := "smite" if lane == "JUNGLE" else ("purify" if hid == "guanyu" else "execute")
+			var sum_id := "smite" if lane == "JUNGLE" else ("purify" if hid == "guanyu" else ("heal" if hid == "daqiao" else "execute"))
 			foe.setup(self, hid, GameState.TEAM_RED, false, lane, sum_id, red_fountain + off)
 			var ai := HeroAI.new()
 			foe.add_child(ai)
@@ -242,6 +244,33 @@ func _spawn_heroes() -> void:
 
 	_cam_focus = _player.global_position
 	_update_camera(0.016)
+
+
+func _pick_team_mates(player_id: String, lanes_needed: Array[String]) -> Array[String]:
+	var lane_prefs: Dictionary = {
+		"TOP": ["guanyu", "machao", "zhangfei"],
+		"JUNGLE": ["liubei", "machao", "guanyu"],
+		"MID": ["zhugeliang", "daqiao", "liubei"],
+		"BOT": ["huangzhong", "daqiao", "zhangfei", "machao"],
+	}
+	var used: Array[String] = [player_id]
+	var out: Array[String] = []
+	for ln in lanes_needed:
+		var chosen := ""
+		var prefs: Array = lane_prefs.get(ln, HeroData.HERO_ORDER)
+		for cand_raw in prefs:
+			var cand: String = String(cand_raw)
+			if not used.has(cand):
+				chosen = cand
+				break
+		if chosen == "":
+			for fb in HeroData.HERO_ORDER:
+				if not used.has(fb):
+					chosen = fb
+					break
+		used.append(chosen)
+		out.append(chosen)
+	return out
 
 
 func _setup_hud() -> void:
@@ -305,9 +334,35 @@ func _process(dt: float) -> void:
 	_update_heal_relics(dt)
 	_update_bushes_and_visibility()
 	_process_player_input(dt)
+	_update_ai_macro(dt)
 	_apply_unit_separation(dt)
 	_update_camera(dt)
 	_cleanup_dead_minions()
+
+
+func _update_ai_macro(dt: float) -> void:
+	if is_1v1 or match_time < 75.0:
+		return
+	_macro_timer -= dt
+	if _macro_timer > 0.0:
+		return
+	_macro_timer = 6.0
+	var boss := get_nearest_epic_boss(Vector3.ZERO)
+	if boss == null:
+		return
+	for t_id in [GameState.TEAM_BLUE, GameState.TEAM_RED]:
+		var rallied := 0
+		for h in _heroes:
+			if not h.alive or h.team != t_id or h.ai_controller == null:
+				continue
+			if h.hp < h.max_hp * 0.68:
+				continue
+			var d := Vector2(h.global_position.x - boss.global_position.x, h.global_position.z - boss.global_position.z).length()
+			if (h.assigned_lane == "JUNGLE" and d < 46.0) or d < 28.0:
+				h.ai_controller.call("set_rally", boss.global_position, 6.0)
+				rallied += 1
+				if rallied >= 2:
+					break
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -914,6 +969,19 @@ func get_nearest_jungle_monster(pos: Vector3, _team: int) -> UnitBase:
 	return best
 
 
+func get_nearest_epic_boss(pos: Vector3) -> JungleMonster:
+	var best: JungleMonster = null
+	var best_d := 99999.0
+	for jb in _monsters:
+		if not jb.alive or not jb.is_boss():
+			continue
+		var d := Vector2(jb.global_position.x - pos.x, jb.global_position.z - pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = jb
+	return best
+
+
 func spawn_machao_spear(owner_hero: HeroUnit, pos: Vector3) -> void:
 	if not is_instance_valid(owner_hero) or not owner_hero.alive:
 		return
@@ -1009,17 +1077,31 @@ func _apply_unit_separation(dt: float) -> void:
 
 
 # === 战斗回调与播报 ===
-func on_unit_damaged(victim: UnitBase, attacker: UnitBase, _amount: float, _dmg_type: String, _is_crit: bool, tag: String) -> void:
+func on_unit_damaged(victim: UnitBase, attacker: UnitBase, amount: float, dmg_type: String, is_crit: bool, tag: String) -> void:
 	if tag == "burn" or tag == "thorns":
 		return
-	if victim.is_structure() and victim.team == GameState.TEAM_BLUE and attacker != null and attacker.is_hero():
-		var last_t: float = float(_tower_alert_cd.get(victim, -99.0))
-		if match_time - last_t >= 12.0:
-			_tower_alert_cd[victim] = match_time
-			if _hud:
-				_hud.add_minimap_ping(victim.global_position, Color(1.0, 0.28, 0.25))
-				_hud.push_kill_feed("我方%s正在遭受攻击！" % victim.unit_name, Color(1.0, 0.45, 0.32))
-			AudioSynth.play("ping", -11.0)
+	if attacker != null and attacker.is_hero() and victim.is_hero() and victim.is_visible_in_tree() and amount > 0.0:
+		var impact_color := Color("89c7e6") if dmg_type == "magic" else Color("f0ae6e")
+		SkillVFX.spawn_impact(self, victim.global_position + Vector3.UP * 1.48, impact_color, is_crit)
+	if victim.is_structure() and attacker != null and attacker.is_hero():
+		var tw_hit := victim as TowerUnit
+		if tw_hit.team == GameState.TEAM_BLUE:
+			var last_t: float = float(_tower_alert_cd.get(victim, -99.0))
+			if match_time - last_t >= 12.0:
+				_tower_alert_cd[victim] = match_time
+				if _hud:
+					_hud.add_minimap_ping(victim.global_position, Color(1.0, 0.28, 0.25))
+					_hud.push_kill_feed("我方%s正在遭受攻击！" % victim.unit_name, Color(1.0, 0.45, 0.32))
+				AudioSynth.play("ping", -11.0)
+		if tw_hit.tier >= 2:
+			var defenders := 0
+			for h in _heroes:
+				if h.alive and h.team == tw_hit.team and h.ai_controller != null and h.hp > h.max_hp * 0.40:
+					if Vector2(h.global_position.x - tw_hit.global_position.x, h.global_position.z - tw_hit.global_position.z).length() <= 52.0:
+						h.ai_controller.call("set_rally", tw_hit.global_position, 5.5)
+						defenders += 1
+						if defenders >= 2:
+							break
 	if victim.is_hero() and attacker.is_hero() and victim.team != attacker.team:
 		for tw in _towers:
 			if tw.alive and tw.team == victim.team:
@@ -1082,11 +1164,16 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 				_hud.show_banner("【暗影主宰】已被 %s 击败 · 主宰先锋出击！" % killer_hero.unit_name, 3.2, Color(0.82, 0.48, 1.0))
 	elif victim.is_structure():
 		var tw := victim as TowerUnit
-		tw.visible = false
-		SkillVFX.spawn_burst_orb(self, tw.global_position, 2.8, Color(1.0, 0.55, 0.22), 0.55)
+		tw.play_collapse()
+		SkillVFX.spawn_aoe_flash(self, tw.global_position, 4.0 if tw.tier == 3 else 2.9, Color("b49b75"), 0.72)
 		add_camera_shake(0.32, 0.28)
 		AudioSynth.play("gong", -5.0)
 		if tw.tier == 3:
+			var win_col := Color(1.0, 0.85, 0.30) if tw.team == GameState.TEAM_RED else Color(1.0, 0.28, 0.22)
+			SkillVFX.spawn_pillar(self, tw.global_position, 2.2, 7.5, win_col, 0.75)
+			SkillVFX.spawn_ring(self, tw.global_position, 4.8, win_col, 0.45)
+			SkillVFX.spawn_ring(self, tw.global_position, 8.2, win_col, 0.65)
+			SkillVFX.spawn_ring(self, tw.global_position, 11.5, win_col, 0.85)
 			_end_match(tw.team == GameState.TEAM_RED)
 			return
 		if tw.tier == 2:
@@ -1103,16 +1190,24 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		_hud.push_kill_feed("%s 已被摧毁" % tw.unit_name, tag_col)
 	elif victim.is_hero():
 		var vh := victim as HeroUnit
-		vh.on_hero_died(killer)
+		var credited_killer: Node3D = killer
+		if killer_hero == null:
+			var recent_h := vh.get_recent_killer_hero(10.0)
+			if recent_h != null:
+				killer_hero = recent_h
+				credited_killer = recent_h
+		vh.on_hero_died(credited_killer)
 		if vh.team == GameState.TEAM_RED:
 			blue_kills += 1
 		else:
 			red_kills += 1
 
 		var k_team_tag := ""
-		if killer is UnitBase:
-			k_team_tag = "[我方]" if (killer as UnitBase).team == GameState.TEAM_BLUE else "[敌方]"
-		var k_name: String = (k_team_tag + (killer as UnitBase).unit_name) if killer is UnitBase else "防御塔"
+		if credited_killer is UnitBase:
+			k_team_tag = "[我方]" if (credited_killer as UnitBase).team == GameState.TEAM_BLUE else "[敌方]"
+		var k_name: String = (k_team_tag + (credited_killer as UnitBase).unit_name) if credited_killer is UnitBase else "防御塔"
+		if killer != null and not (killer is HeroUnit) and killer_hero != null and killer is UnitBase:
+			k_name = "%s (协同%s)" % [k_name, (killer as UnitBase).unit_name]
 		var v_team_tag := "[敌方]" if vh.team == GameState.TEAM_RED else "[我方]"
 		var shutdown_tag: String = " [终结 %d 连杀]" % vh.last_shutdown_streak if vh.last_shutdown_streak >= 3 else ""
 		var msg := "%s 击败了 %s%s%s" % [k_name, v_team_tag, vh.unit_name, shutdown_tag]
@@ -1148,12 +1243,31 @@ func _end_match(blue_won: bool) -> void:
 	var p := _player
 	var mins := int(match_time) / 60
 	var secs := int(match_time) % 60
-	var summary := "模式: %s  |  时长: %02d:%02d  |  人头比: 蜀汉 %d : %d 敌军\n英雄: %s (Lv.%d)  |  战绩: %d 击杀 / %d 死亡 / %d 助攻\n总经济: %d 金币  |  对英雄伤害: %d" % [
-		map_config["title"], mins, secs, blue_kills, red_kills,
-		p.unit_name, p.level, p.kills, p.deaths, p.assists,
-		p.total_gold_earned, int(p.hero_damage_dealt)
-	]
-	_hud.show_match_end(blue_won, summary)
+	var mvp_hero: HeroUnit = p
+	var mvp_score := -99999.0
+	var win_team := GameState.TEAM_BLUE if blue_won else GameState.TEAM_RED
+	for h in _heroes:
+		if h.team != win_team:
+			continue
+		var sc: float = float(h.kills) * 3.0 + float(h.assists) * 1.5 - float(h.deaths) * 1.2 + h.hero_damage_dealt / 2500.0
+		if sc > mvp_score:
+			mvp_score = sc
+			mvp_hero = h
+	var result := {
+		"mode": String(map_config["title"]),
+		"hero_id": p.hero_id,
+		"hero_name": p.unit_name,
+		"won": blue_won,
+		"kills": p.kills,
+		"deaths": p.deaths,
+		"assists": p.assists,
+		"gold": p.total_gold_earned,
+		"damage": int(p.hero_damage_dealt),
+		"duration": "%02d:%02d" % [mins, secs],
+		"mvp": mvp_hero.unit_name,
+	}
+	GameState.record_match(result)
+	_hud.show_match_end(result, mvp_hero)
 
 
 # === Getter 接口供 HUD / AI / 小地图调用 ===

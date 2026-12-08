@@ -1,9 +1,29 @@
 class_name HeroPortraitBadge
 extends Control
 
+const PORTRAITS := preload("res://assets/art/hero-portraits.res")
+const REINFORCEMENTS := preload("res://assets/art/reinforcement-portraits.res")
+const FRAMES := {
+	"liubei": Rect2(2, 59, 303, 585),
+	"guanyu": Rect2(309, 59, 303, 585),
+	"machao": Rect2(616, 59, 303, 585),
+	"zhangfei": Rect2(924, 59, 303, 585),
+	"zhugeliang": Rect2(1231, 59, 303, 585),
+	"huangzhong": Rect2(2, 31, 539, 1040),
+	"daqiao": Rect2(545, 31, 539, 1040),
+}
+
 var hero_id: String = "liubei"
 var team: int = GameState.TEAM_BLUE
 var show_border: bool = true
+
+
+static func artwork(id: String) -> AtlasTexture:
+	var portrait := AtlasTexture.new()
+	portrait.atlas = REINFORCEMENTS if id == "huangzhong" or id == "daqiao" else PORTRAITS
+	portrait.region = FRAMES.get(id, FRAMES["liubei"])
+	portrait.filter_clip = true
+	return portrait
 
 
 func _ready() -> void:
@@ -17,40 +37,13 @@ func setup(p_hero_id: String, p_team: int = GameState.TEAM_BLUE) -> void:
 
 
 func _draw() -> void:
-	var center := size * 0.5
-	var r := minf(size.x, size.y) * 0.46
-	var hdef := HeroData.get_hero(hero_id)
-	var col: Color = hdef.get("color", Color(0.92, 0.72, 0.22))
-	var acc: Color = hdef.get("accent", Color(0.85, 0.22, 0.20))
-
-	# 背景徽章圆盘
-	draw_circle(center, r, Color(0.08, 0.11, 0.18, 0.96))
-	draw_circle(center, r * 0.84, col.darkened(0.62))
-
-	# 兵器几何剪影纹章
-	match hero_id:
-		"liubei":
-			draw_line(center + Vector2(-r * 0.42, r * 0.42), center + Vector2(r * 0.42, -r * 0.42), Color(1.0, 0.88, 0.35, 0.55), 3.0)
-			draw_line(center + Vector2(r * 0.42, r * 0.42), center + Vector2(-r * 0.42, -r * 0.42), Color(1.0, 0.88, 0.35, 0.55), 3.0)
-		"guanyu":
-			draw_arc(center + Vector2(r * 0.12, 0.0), r * 0.52, -PI * 0.65, PI * 0.45, 16, Color(0.30, 0.95, 0.58, 0.62), 4.0)
-		"machao":
-			draw_line(center + Vector2(0, r * 0.55), center + Vector2(0, -r * 0.60), Color(0.45, 0.95, 1.0, 0.65), 3.2)
-		"zhangfei":
-			draw_circle(center, r * 0.56, Color(0.95, 0.38, 0.16, 0.22))
-		"zhugeliang":
-			draw_arc(center, r * 0.55, 0.0, TAU, 8, Color(0.42, 0.88, 1.0, 0.55), 2.2)
-
+	var side := minf(size.x, size.y)
+	var rect := Rect2((size - Vector2.ONE * side) * 0.5, Vector2.ONE * side).grow(-1.0)
+	var portrait := artwork(hero_id)
+	var crop := portrait.region
+	crop.position.y = 121.0 if portrait.atlas == PORTRAITS else 89.0
+	crop.size.y = crop.size.x
+	draw_texture_rect_region(portrait.atlas, rect, crop, Color.WHITE, false, true)
 	if show_border:
-		var rim := Color(0.95, 0.78, 0.30) if team == GameState.TEAM_BLUE else Color(0.95, 0.32, 0.28)
-		draw_arc(center, r, 0.0, TAU, 32, rim, 2.5)
-		draw_arc(center, r * 0.86, 0.0, TAU, 32, acc.lightened(0.2), 1.4)
-
-	var font := GameState.get_ui_font()
-	if font:
-		var ch := String(hdef["name"]).substr(0, 1)
-		var fsz := int(clampf(r * 0.95, 14.0, 32.0))
-		var tsz := font.get_string_size(ch, HORIZONTAL_ALIGNMENT_CENTER, -1, fsz)
-		var text_pos := center - Vector2(tsz.x * 0.5, -tsz.y * 0.28)
-		draw_string(font, text_pos + Vector2(1, 1), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color(0, 0, 0, 0.8))
-		draw_string(font, text_pos, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color(1.0, 0.95, 0.82))
+		var rim := Color("bda373") if team == GameState.TEAM_BLUE else Color("d96b60")
+		draw_rect(rect, rim, false, 1.0)

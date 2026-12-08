@@ -144,15 +144,24 @@ func _execute_movement_and_combat(dt: float) -> void:
 
 	# 若收到集合信号且当前未撤退
 	if _rally_timer > 0.0 and target == null:
-		if _flat_dist(hero.global_position, _rally_pos) > 4.0:
-			_move_along_nav(_rally_pos, dt)
-			return
+		if arena.has_method("get_nearest_epic_boss"):
+			var boss: JungleMonster = arena.get_nearest_epic_boss(_rally_pos)
+			if boss != null and _flat_dist(_rally_pos, boss.global_position) <= 12.0 and hero.hp > hero.max_hp * 0.48:
+				target = boss
+		if target == null:
+			if _flat_dist(hero.global_position, _rally_pos) > 4.0:
+				_move_along_nav(_rally_pos, dt)
+				return
 
 	if target != null:
 		var dist := _flat_dist(hero.global_position, target.global_position)
 		var desired_range := hero.attack_range + target.unit_radius * 0.45
 		if hero.hero_id == "zhugeliang":
 			desired_range = maxf(4.8, desired_range - 0.6)
+		elif hero.hero_id == "huangzhong":
+			desired_range = maxf(6.2, desired_range - 0.5)
+		elif hero.hero_id == "daqiao":
+			desired_range = maxf(5.0, desired_range - 0.5)
 
 		# 仅当自身需要踏入无兵线保护的敌方防御塔射程内时才撤退
 		var stand_pos := target.global_position
@@ -188,6 +197,8 @@ func _execute_movement_and_combat(dt: float) -> void:
 				var tangent := Vector3(-(target.global_position.z - hero.global_position.z), 0.0, target.global_position.x - hero.global_position.x).normalized() * _strafe_sign
 				_move_with_avoidance(tangent, dt)
 			elif hero.hero_id == "zhugeliang" and dist < 3.6:
+				_move_with_avoidance(hero.global_position - target.global_position, dt)
+			elif (hero.hero_id == "huangzhong" and hero.huangzhong_ult_timer <= 0.0 and dist < 4.5) or (hero.hero_id == "daqiao" and dist < 3.5):
 				_move_with_avoidance(hero.global_position - target.global_position, dt)
 			else:
 				hero.walk_speed_norm = 0.0
@@ -283,6 +294,22 @@ func _try_hero_skills(target: UnitBase, dist: float) -> void:
 			if target.is_hero() and dist <= 6.2 and hero.zhuge_e_charges >= 2 and hero.can_cast_skill(1):
 				var kite := hero.global_position + (hero.global_position - target.global_position).normalized() * 4.5 if dist < 4.0 else target.global_position
 				hero.cast_skill(1, kite)
+		"huangzhong":
+			if target.is_hero() and dist <= 10.5 and dist >= 4.2 and hero.can_cast_skill(2):
+				hero.cast_skill(2, target.global_position)
+			elif target.is_hero() and hero.huangzhong_ult_timer > 0.0 and dist < 3.2 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+			elif dist <= 8.5 and hero.can_cast_skill(1):
+				hero.cast_skill(1, target.global_position)
+			if dist <= 7.0 and hero.huangzhong_ult_timer <= 0.0 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
+		"daqiao":
+			if target.is_hero() and dist <= 8.8 and hero.can_cast_skill(2):
+				hero.cast_skill(2, target.global_position)
+			if dist <= 8.5 and hero.can_cast_skill(1):
+				hero.cast_skill(1, target.global_position)
+			if dist <= 9.0 and hero.can_cast_skill(0):
+				hero.cast_skill(0, target.global_position)
 
 
 func _select_best_target() -> UnitBase:

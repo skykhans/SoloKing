@@ -406,7 +406,7 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 			src_u.heal(final_dmg * src_u.spell_vamp, false)
 
 		if has_method("on_hit_item_reactions"):
-			call("on_hit_item_reactions", src_u, final_dmg, dmg_type, tag)
+			call("on_hit_item_reactions", src_u, final_dmg + absorbed, dmg_type, tag)
 
 		if src_u.has_method("trigger_echo_passive") and tag != "aa" and tag != "burn" and tag != "thorns" and tag != "echo" and tag != "tower" and tag != "":
 			src_u.call("trigger_echo_passive", global_position)

@@ -24,6 +24,8 @@ var interceptable_hero: bool = false
 var plant_spear_on_end: bool = false
 var delay_timer: float = 0.0
 var lifetime: float = 12.0
+var splash_radius: float = 0.0
+var splash_color: Color = Color(1.0, 0.56, 0.18)
 
 var hit_units: Dictionary = {}
 var _visual: MeshInstance3D = null
@@ -284,6 +286,14 @@ func _apply_hit(target: UnitBase) -> void:
 		target.apply_slow(slow_pct, slow_dur)
 	if stun_dur > 0.0 and target.alive:
 		target.apply_stun(stun_dur)
+
+	if splash_radius > 0.0 and arena != null:
+		SkillVFX.spawn_aoe_flash(arena, target.global_position, splash_radius, splash_color, 0.28)
+		SkillVFX.spawn_ring(arena, target.global_position, splash_radius, splash_color, 0.26)
+		var others: Array = arena.get_units_in_radius(target.global_position, splash_radius, team, true, false)
+		for o in others:
+			if o != target and is_instance_valid(o) and o.alive:
+				o.take_damage(safe_owner, actual_dmg * 0.75, dmg_type, is_crit, tag + "_splash")
 
 	if safe_owner != null and safe_owner.has_method("on_projectile_landed"):
 		safe_owner.call("on_projectile_landed", target, tag, was_alive and not target.alive)

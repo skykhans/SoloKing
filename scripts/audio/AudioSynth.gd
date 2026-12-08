@@ -7,6 +7,8 @@ var _clips: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next_player: int = 0
 var _last_play_time: Dictionary = {}
+var _bgm_player: AudioStreamPlayer = null
+var _bgm_stream: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -15,7 +17,31 @@ func _ready() -> void:
 		p.bus = "Master"
 		add_child(p)
 		_players.append(p)
+	_bgm_player = AudioStreamPlayer.new()
+	_bgm_player.bus = "Master"
+	_bgm_player.volume_db = -17.0
+	add_child(_bgm_player)
 	_build_all_clips()
+	_bgm_stream = _make_pentatonic_bgm(4.8)
+	_bgm_player.stream = _bgm_stream
+
+
+func has_bgm_stream() -> bool:
+	return _bgm_stream != null
+
+
+func sync_bgm_state() -> void:
+	if _bgm_player == null:
+		return
+	if OS.has_feature("headless") or DisplayServer.get_name() == "headless":
+		return
+	var should_play: bool = GameState.audio_enabled and GameState.bgm_enabled
+	if should_play:
+		if not _bgm_player.playing:
+			_bgm_player.play()
+	else:
+		if _bgm_player.playing:
+			_bgm_player.stop()
 
 
 func play(sfx_name: String, volume_db: float = -6.0, pitch_jitter: float = 0.06, min_interval: float = 0.05) -> void:
@@ -55,6 +81,8 @@ func _build_all_clips() -> void:
 	_clips["recall"] = _make_arpeggio(0.48, [440.0, 554.37, 659.25, 880.0], 0.25)
 	_clips["ping"] = _make_two_tone(0.14, 987.77, 1318.51, 0.28)
 	_clips["crit"] = _make_sweep(0.16, 760.0, 260.0, 0.42, 0.44)
+	_clips["cannon"] = _make_sweep(0.24, 180.0, 52.0, 0.48, 0.50)
+	_clips["water"] = _make_chord(0.26, [392.0, 493.88, 587.33, 783.99], 0.26, true)
 
 
 func _samples_to_wav(samples: PackedFloat32Array) -> AudioStreamWAV:
@@ -132,3 +160,30 @@ func _make_arpeggio(dur: float, freqs: Array, amp: float) -> AudioStreamWAV:
 		var f: float = float(freqs[idx])
 		samples[i] = (sin(TAU * f * sec) + 0.3 * sin(TAU * f * 2.0 * sec)) * 0.75 * env * amp
 	return _samples_to_wav(samples)
+
+
+func _make_pentatonic_bgm(dur: float) -> AudioStreamWAV:
+	var count := int(dur * MIX_RATE)
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+	var melody: Array[float] = [293.66, 329.63, 440.00, 392.00, 329.63, 493.88, 440.00, 587.33]
+	var notes := melody.size()
+	for i in count:
+		var t: float = float(i) / float(count)
+		var sec: float = float(i) / float(MIX_RATE)
+		var beat_idx := mini(notes - 1, int(t * float(notes)))
+		var local_t: float = fmod(t * float(notes), 1.0)
+		var pluck_env: float = minf(local_t * 18.0, 1.0) * pow(1.0 - local_t, 2.2)
+		var mf: float = melody[beat_idx]
+		var pluck: float = (sin(TAU * mf * sec) + 0.35 * sin(TAU * mf * 2.0 * sec)) * pluck_env * 0.14
+		var drum: float = 0.0
+		if beat_idx % 2 == 0:
+			var d_env: float = pow(1.0 - local_t, 4.5)
+			drum = sin(TAU * lerpf(92.0, 52.0, local_t) * sec) * d_env * 0.16
+		var drone: float = sin(TAU * 146.83 * sec) * 0.045 * sin(PI * t)
+		samples[i] = pluck + drum + drone
+	var wav := _samples_to_wav(samples)
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = count
+	return wav

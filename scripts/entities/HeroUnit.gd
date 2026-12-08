@@ -108,6 +108,18 @@ var _red_aura: MeshInstance3D = null
 var _epic_aura: MeshInstance3D = null
 var _charge_aura: MeshInstance3D = null
 
+# 黄忠 & 大乔专属状态
+var huangzhong_passive_stacks: int = 0
+var huangzhong_passive_timer: float = 0.0
+var huangzhong_q_timer: float = 0.0
+var huangzhong_ult_timer: float = 0.0
+var _cannon_ring: Node3D = null
+
+var daqiao_speed_timer: float = 0.0
+var daqiao_aura_timer: float = 0.0
+var ally_as_buff_timer: float = 0.0
+var _daqiao_aura_tick: float = 0.0
+
 
 func setup(p_arena: Node3D, p_hero_id: String, p_team: int, p_player: bool, p_lane: String, p_summoner: String, start_pos: Vector3) -> void:
 	arena = p_arena
@@ -132,6 +144,7 @@ func setup(p_arena: Node3D, p_hero_id: String, p_team: int, p_player: bool, p_la
 	bind_anim_nodes()
 	_zhangfei_horns = visual_root.find_child("BeastHorns", true, false)
 	_bagua_ring = visual_root.find_child("BaguaRing", true, false)
+	_cannon_ring = visual_root.find_child("CannonRing", true, false)
 	_build_buff_auras()
 
 	if hero_id == "zhugeliang":
@@ -306,6 +319,24 @@ func recalc_stats() -> void:
 			mr += 110.0
 			move_speed *= 1.18
 			attack_range = 3.4
+	elif hero_id == "huangzhong":
+		ad += float(huangzhong_passive_stacks) * 12.0
+		crit_chance += float(huangzhong_passive_stacks) * 0.06
+		if huangzhong_q_timer > 0.0:
+			ad += 60.0
+			move_speed *= 1.40
+		if huangzhong_ult_timer > 0.0:
+			var r_rank := maxi(1, skill_levels[2])
+			armor += 160.0 + 40.0 * float(r_rank - 1)
+			mr += 160.0 + 40.0 * float(r_rank - 1)
+			ad *= 1.25
+			attack_range = 11.5
+	elif hero_id == "daqiao":
+		if daqiao_speed_timer > 0.0:
+			move_speed *= 1.15
+
+	if ally_as_buff_timer > 0.0:
+		attack_speed += 0.45
 
 	cdr = clampf(cdr, 0.0, 0.40)
 	crit_chance = clampf(crit_chance, 0.0, 0.90)
@@ -390,22 +421,60 @@ func auto_upgrade_skill() -> void:
 		upgrade_skill(0)
 
 
+func get_consumed_components(item_id: String) -> Array[String]:
+	var avail: Array[String] = equipment.duplicate()
+	var consumed: Array[String] = []
+	_match_recipe_recursive(item_id, avail, consumed)
+	return consumed
+
+
+func _match_recipe_recursive(item_id: String, avail: Array[String], consumed: Array[String]) -> void:
+	var item := ItemData.get_item(item_id)
+	var reqs: Array = item.get("builds_from", [])
+	for req_raw in reqs:
+		var req_id: String = String(req_raw)
+		var pos := avail.find(req_id)
+		if pos >= 0:
+			avail.remove_at(pos)
+			consumed.append(req_id)
+		else:
+			_match_recipe_recursive(req_id, avail, consumed)
+
+
+func get_item_effective_cost(item_id: String) -> int:
+	var item := ItemData.get_item(item_id)
+	if item.is_empty():
+		return 0
+	var base_cost: int = int(item["cost"])
+	var discount: int = 0
+	for comp_id in get_consumed_components(item_id):
+		var cdef := ItemData.get_item(comp_id)
+		discount += int(cdef.get("cost", 0))
+	return maxi(0, base_cost - discount)
+
+
 func can_buy_item(item_id: String) -> bool:
-	if equipment.size() >= 6:
-		return false
 	var item := ItemData.get_item(item_id)
 	if item.is_empty():
 		return false
 	if equipment.has(item_id):
 		return false
-	return gold >= int(item["cost"])
+	var consumed := get_consumed_components(item_id)
+	if equipment.size() - consumed.size() + 1 > 6:
+		return false
+	return gold >= get_item_effective_cost(item_id)
 
 
 func buy_item(item_id: String) -> bool:
 	if not can_buy_item(item_id):
 		return false
-	var item := ItemData.get_item(item_id)
-	gold -= int(item["cost"])
+	var net_cost := get_item_effective_cost(item_id)
+	var consumed := get_consumed_components(item_id)
+	gold -= net_cost
+	for comp_id in consumed:
+		var pos := equipment.find(comp_id)
+		if pos >= 0:
+			equipment.remove_at(pos)
 	equipment.append(item_id)
 	recalc_stats()
 	item_purchased.emit(item_id)
@@ -427,10 +496,38 @@ func sell_item(slot_idx: int) -> bool:
 
 func get_recommended_next_items() -> Array[String]:
 	var rec: Array = hero_def.get("recommended_items", [])
-	var out: Array[String] = []
-	for id in rec:
+	var targets: Array[String] = []
+	for id_raw in rec:
+		var id: String = String(id_raw)
 		if not equipment.has(id):
-			out.append(id)
+			targets.append(id)
+	if targets.is_empty():
+		return targets
+	var primary: String = targets[0]
+	var out: Array[String] = []
+	if can_buy_item(primary):
+		out.append(primary)
+	else:
+		var reqs: Array = ItemData.get_item(primary).get("builds_from", [])
+		for req_raw in reqs:
+			var req_id: String = String(req_raw)
+			if not equipment.has(req_id):
+				# 若中阶散件(如风暴巨剑/大棒)有前置且买不起，先推基础件
+				if not can_buy_item(req_id):
+					var sub_reqs: Array = ItemData.get_item(req_id).get("builds_from", [])
+					for sr_raw in sub_reqs:
+						var sr_id: String = String(sr_raw)
+						if not equipment.has(sr_id) and not out.has(sr_id):
+							out.append(sr_id)
+							break
+				if not out.has(req_id):
+					out.append(req_id)
+					break
+		if not out.has(primary):
+			out.append(primary)
+	for tid in targets:
+		if not out.has(tid) and out.size() < 2:
+			out.append(tid)
 	return out
 
 
@@ -504,6 +601,10 @@ func _process(dt: float) -> void:
 		_charge_aura.visible = guanyu_is_charged
 		if _charge_aura.visible:
 			_charge_aura.rotation.y += dt * 3.2
+	if _cannon_ring:
+		_cannon_ring.visible = huangzhong_ult_timer > 0.0
+		if _cannon_ring.visible:
+			_cannon_ring.rotation.y += dt * 1.8
 
 
 func get_effective_move_speed() -> float:
@@ -511,12 +612,22 @@ func get_effective_move_speed() -> float:
 	if spd > 0.0:
 		if spellblade_haste_timer > 0.0:
 			spd *= 1.12
+		if daqiao_aura_timer > 0.0:
+			spd *= 1.12
 		if hero_id == "machao" and machao_speed_timer > 0.0:
 			spd *= (1.0 + 0.42 * (machao_speed_timer / 2.5))
+		if hero_id == "huangzhong" and huangzhong_ult_timer > 0.0:
+			spd *= 0.35
 	return spd
 
 
 func _process_hero_timers(dt: float) -> void:
+	if daqiao_aura_timer > 0.0:
+		daqiao_aura_timer = maxf(0.0, daqiao_aura_timer - dt)
+	if ally_as_buff_timer > 0.0:
+		ally_as_buff_timer -= dt
+		if ally_as_buff_timer <= 0.0:
+			recalc_stats()
 	if multi_kill_timer > 0.0:
 		multi_kill_timer -= dt
 		if multi_kill_timer <= 0.0:
@@ -542,6 +653,13 @@ func _process_hero_timers(dt: float) -> void:
 		revive_cd = maxf(0.0, revive_cd - dt)
 	if witch_shield_cd > 0.0:
 		witch_shield_cd = maxf(0.0, witch_shield_cd - dt)
+
+	if daqiao_aura_timer > 0.0:
+		daqiao_aura_timer = maxf(0.0, daqiao_aura_timer - dt)
+	if ally_as_buff_timer > 0.0:
+		ally_as_buff_timer -= dt
+		if ally_as_buff_timer <= 0.0:
+			recalc_stats()
 
 	if frenzy_timer > 0.0:
 		frenzy_timer -= dt
@@ -662,6 +780,32 @@ func _process_hero_timers(dt: float) -> void:
 				if zhuge_ult_channel <= 0.0:
 					_zhuge_beam_timer = 0.0
 					_launch_zhuge_spirit_bomb()
+		"huangzhong":
+			if huangzhong_passive_timer > 0.0:
+				huangzhong_passive_timer -= dt
+				if huangzhong_passive_timer <= 0.0:
+					huangzhong_passive_stacks = 0
+					recalc_stats()
+			if huangzhong_q_timer > 0.0:
+				huangzhong_q_timer -= dt
+				if huangzhong_q_timer <= 0.0:
+					recalc_stats()
+			if huangzhong_ult_timer > 0.0:
+				huangzhong_ult_timer -= dt
+				if huangzhong_ult_timer <= 0.0:
+					recalc_stats()
+		"daqiao":
+			if daqiao_speed_timer > 0.0:
+				daqiao_speed_timer -= dt
+				if daqiao_speed_timer <= 0.0:
+					recalc_stats()
+			_daqiao_aura_tick += dt
+			if _daqiao_aura_tick >= 0.30 and arena:
+				_daqiao_aura_tick = 0.0
+				var allies: Array = arena.get_units_in_radius(global_position, 6.8, team, false, true)
+				for a in allies:
+					if a is HeroUnit:
+						(a as HeroUnit).daqiao_aura_timer = 0.45
 
 
 func _process_dash(dt: float) -> void:
@@ -941,6 +1085,31 @@ func perform_basic_attack(target: UnitBase) -> bool:
 			arena.add_child(proj)
 			proj.setup_targeted(arena, self, target, ad * dmg_mult + bonus_phys, "magic" if used_spellblade else "physical", 20.0, Color(0.42, 0.84, 1.0), 0.22, is_crit, "aa")
 			AudioSynth.play("magic", -12.0)
+		"huangzhong":
+			huangzhong_passive_stacks = mini(5, huangzhong_passive_stacks + 1)
+			huangzhong_passive_timer = 4.0
+			recalc_stats()
+			var turret_on := huangzhong_ult_timer > 0.0
+			var dmg := (ad * (1.18 if turret_on else 1.0) + (target.max_hp * 0.02 if turret_on and not target.is_structure() else 0.0)) * dmg_mult + bonus_phys
+			if has_item_passive("doomsday") and not target.is_structure():
+				dmg += minf(300.0, target.hp * 0.06)
+			var proj := Projectile.new()
+			arena.add_child(proj)
+			var col := Color(1.0, 0.48, 0.16) if turret_on else Color(1.0, 0.82, 0.28)
+			proj.setup_targeted(arena, self, target, dmg, "physical", 24.0 if turret_on else 26.0, col, 0.40 if turret_on else 0.22, is_crit, "huangzhong_cannon" if turret_on else "aa")
+			if turret_on:
+				proj.splash_radius = 3.2
+				proj.splash_color = Color(1.0, 0.50, 0.18)
+				SkillVFX.spawn_ring(arena, global_position, 1.8, col, 0.20)
+			if red_buff_timer > 0.0 and not target.is_structure():
+				proj.slow_pct = 0.20
+				proj.slow_dur = 1.5
+			AudioSynth.play("heavy_hit" if turret_on else "spear", -9.0)
+		"daqiao":
+			var proj := Projectile.new()
+			arena.add_child(proj)
+			proj.setup_targeted(arena, self, target, ad * dmg_mult + bonus_phys, "magic" if used_spellblade else "physical", 20.0, Color(0.28, 0.92, 0.90), 0.23, is_crit, "aa")
+			AudioSynth.play("magic", -12.0)
 
 	return true
 
@@ -1017,6 +1186,10 @@ func cast_skill(slot: int, target_pos: Vector3) -> bool:
 			_cast_zhangfei(slot, rank, dir, target_pos)
 		"zhugeliang":
 			_cast_zhugeliang(slot, rank, dir, target_pos)
+		"huangzhong":
+			_cast_huangzhong(slot, rank, dir, target_pos)
+		"daqiao":
+			_cast_daqiao(slot, rank, dir, target_pos)
 
 	stats_changed.emit()
 	return true
@@ -1288,6 +1461,115 @@ func _launch_zhuge_spirit_bomb() -> void:
 	AudioSynth.play("magic", -4.0)
 
 
+func _cast_huangzhong(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> void:
+	skill_cooldowns[slot] = get_skill_cd_max(slot)
+	match slot:
+		0:
+			cleanse_cc()
+			huangzhong_q_timer = 3.0
+			if huangzhong_ult_timer > 0.0:
+				huangzhong_ult_timer = 0.0
+				apply_shield(320.0 + ad * 0.60, 2.5)
+			recalc_stats()
+			SkillVFX.spawn_ring(arena, global_position, 2.4, Color(1.0, 0.72, 0.24), 0.28)
+			AudioSynth.play("slash", -6.0)
+		1:
+			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
+			var dist := minf(diff.length(), 9.0)
+			var drop: Vector3 = arena.resolve_unit_position(global_position + dir * dist, 0.6, false)
+			var dmg := 230.0 + 50.0 * float(rank - 1) + ad * 0.90
+			var p := Projectile.new()
+			arena.add_child(p)
+			p.setup_delayed_aoe(arena, self, drop, 0.65, 2.4, dmg, "physical", Color(1.0, 0.52, 0.18), "huangzhong_e")
+			p.slow_pct = 0.45
+			p.slow_dur = 2.0
+			apply_shield(340.0 + 60.0 * float(rank - 1) + ad * 0.55, 3.0)
+			AudioSynth.play("spear", -7.0)
+		2:
+			huangzhong_ult_timer = 8.0
+			recalc_stats()
+			SkillVFX.spawn_pillar(arena, global_position, 1.4, 4.2, Color(1.0, 0.55, 0.18), 0.45)
+			SkillVFX.spawn_ring(arena, global_position, 3.6, Color(1.0, 0.55, 0.18), 0.40)
+			AudioSynth.play("ult", -4.0)
+
+
+func _daqiao_heal_lowest_ally(rank: int) -> void:
+	if arena == null:
+		return
+	var allies: Array = arena.get_units_in_radius(global_position, 7.8, team, false, true)
+	var lowest: HeroUnit = self
+	var min_pct := hp / maxf(1.0, max_hp)
+	for a in allies:
+		if a is HeroUnit:
+			var hu := a as HeroUnit
+			var pct := hu.hp / maxf(1.0, hu.max_hp)
+			if pct < min_pct:
+				min_pct = pct
+				lowest = hu
+	var heal_amt := 130.0 + float(level) * 14.0 + 30.0 * float(rank - 1) + ap * 0.35
+	lowest.heal(heal_amt)
+
+
+func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> void:
+	skill_cooldowns[slot] = get_skill_cd_max(slot)
+	_daqiao_heal_lowest_ally(rank)
+	match slot:
+		0:
+			daqiao_speed_timer = 2.2
+			recalc_stats()
+			var dmg := 240.0 + 50.0 * float(rank - 1) + ap * 0.65
+			var p := Projectile.new()
+			arena.add_child(p)
+			p.setup_linear(arena, self, global_position, dir, 9.5, 22.0, 1.8, dmg, "magic", Color(0.28, 0.90, 0.92), true, "daqiao_q")
+			p._callback_hit = func(hit_u: UnitBase):
+				if hit_u and is_instance_valid(hit_u) and hit_u.alive:
+					hit_u.apply_knockback(dir, 10.5, 0.26)
+			SkillVFX.spawn_slash_arc(arena, global_position, dir, 5.2, 2.0, Color(0.32, 0.94, 0.92), 0.28)
+			AudioSynth.play("magic", -6.0)
+		1:
+			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
+			var dist := minf(diff.length(), 8.8)
+			var center: Vector3 = arena.resolve_unit_position(global_position + dir * dist, 0.6, false)
+			var dmg := 250.0 + 52.0 * float(rank - 1) + ap * 0.70
+			SkillVFX.spawn_aoe_flash(arena, center, 2.8, Color(0.28, 0.88, 0.94), 0.42)
+			SkillVFX.spawn_ring(arena, center, 2.9, Color(0.35, 0.96, 0.94), 0.38)
+			var foes: Array = arena.get_units_in_radius(center, 2.8, team, true, false)
+			for f in foes:
+				f.take_damage(self, dmg, "magic", false, "daqiao_e")
+				if f.alive:
+					f.apply_stun(0.85)
+					f.apply_slow(0.40, 1.5)
+			var sh := 380.0 + 80.0 * float(rank - 1) + ap * 0.85
+			var allies: Array = arena.get_units_in_radius(center, 3.2, team, false, true)
+			for a in allies:
+				a.apply_shield(sh, 4.0)
+			AudioSynth.play("shield", -6.0)
+		2:
+			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
+			var dist := minf(diff.length(), 9.0)
+			var center: Vector3 = arena.resolve_unit_position(global_position + dir * dist, 0.8, false)
+			var dmg := 380.0 + 95.0 * float(rank - 1) + ap * 0.90
+			SkillVFX.spawn_aoe_flash(arena, center, 4.6, Color(0.25, 0.86, 0.96), 0.55)
+			SkillVFX.spawn_ring(arena, center, 4.8, Color(0.42, 0.96, 0.96), 0.50)
+			SkillVFX.spawn_pillar(arena, center, 1.8, 5.0, Color(0.35, 0.95, 0.98), 0.55)
+			var foes: Array = arena.get_units_in_radius(center, 4.6, team, true, false)
+			for f in foes:
+				f.take_damage(self, dmg, "magic", false, "daqiao_r")
+				if f.alive:
+					f.apply_slow(0.45, 2.2)
+			var sh := 550.0 + 180.0 * float(rank - 1) + ap * 1.10
+			var allies: Array = arena.get_units_in_radius(center, 11.0, team, false, true)
+			for a in allies:
+				if a is HeroUnit:
+					var ah := a as HeroUnit
+					ah.apply_shield(sh, 5.0)
+					ah.ally_as_buff_timer = 6.0
+					ah.recalc_stats()
+					if ah.ai_controller != null:
+						ah.ai_controller.call("set_rally", center, 5.0)
+			AudioSynth.play("ult", -4.0)
+
+
 # === 召唤师技能、恢复与回城 ===
 func cast_summoner_skill(target_pos: Vector3) -> bool:
 	if not alive or summoner_cd > 0.0:
@@ -1415,6 +1697,19 @@ func _start_dash(dir: Vector3, speed: float, duration: float, dmg: float, stun: 
 	dash_reduce_cd_slot = cd_reduce_slot
 
 
+func get_recent_killer_hero(max_age: float = 10.0) -> HeroUnit:
+	var now := Time.get_ticks_msec() * 0.001
+	var best: HeroUnit = null
+	var best_t: float = -1.0
+	for h in recent_hero_hits.keys():
+		if is_instance_valid(h) and h is HeroUnit and (h as HeroUnit).team != team:
+			var ht: float = float(recent_hero_hits[h])
+			if now - ht <= max_age and ht > best_t:
+				best_t = ht
+				best = h as HeroUnit
+	return best
+
+
 func on_hero_died(killer: Node3D) -> void:
 	deaths += 1
 	last_shutdown_streak = kill_streak
@@ -1422,6 +1717,11 @@ func on_hero_died(killer: Node3D) -> void:
 	is_recalling = false
 	dash_active = false
 	zhuge_ult_channel = 0.0
+	huangzhong_ult_timer = 0.0
+	huangzhong_q_timer = 0.0
+	huangzhong_passive_stacks = 0
+	ally_as_buff_timer = 0.0
+	recalc_stats()
 	visible = false
 	var match_min: float = arena.match_time / 60.0 if arena else 0.0
 	respawn_timer = clampf(6.0 + float(level) * 1.1 + match_min * 0.7, 6.0, 26.0)

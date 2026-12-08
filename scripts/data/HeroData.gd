@@ -1,7 +1,7 @@
 class_name HeroData
 extends RefCounted
 
-const HERO_ORDER: Array[String] = ["liubei", "guanyu", "machao", "zhangfei", "zhugeliang"]
+const HERO_ORDER: Array[String] = ["liubei", "guanyu", "machao", "zhangfei", "zhugeliang", "huangzhong", "daqiao"]
 
 const HEROES: Dictionary = {
 	"liubei": {
@@ -261,6 +261,112 @@ const HEROES: Dictionary = {
 				"cd": [32.0, 28.0, 24.0], "cost": 100.0, "range": 12.5,
 				"indicator": "lock", "radius": 2.0,
 				"desc": "锁定一名敌方英雄蓄力1.5秒后发射追踪元气弹，附带目标已损生命值30%的法术斩杀伤害！若成功击败目标，立即触发5颗法球并返还80%冷却！"
+			},
+		]
+	},
+
+	"huangzhong": {
+		"id": "huangzhong",
+		"name": "黄忠",
+		"title": "老当益壮",
+		"role": "射手 / 发育路",
+		"lane_hint": "下路 (发育路)",
+		"quote": "烈士暮年，壮心不已！看老夫重炮破城！",
+		"weapon": "神臂连弩·裂空炮",
+		"resource_type": "mana",
+		"resource_name": "法力",
+		"color": Color(0.96, 0.56, 0.20),
+		"accent": Color(1.0, 0.85, 0.30),
+		"stats": {
+			"max_hp": 2920.0, "hp_growth": 215.0,
+			"max_mana": 420.0, "mana_growth": 30.0,
+			"hp_regen": 8.5, "mana_regen": 5.5,
+			"ad": 168.0, "ad_growth": 15.0,
+			"ap": 0.0, "ap_growth": 0.0,
+			"armor": 80.0, "armor_growth": 14.0,
+			"mr": 55.0, "mr_growth": 8.0,
+			"attack_speed": 1.05, "as_growth": 0.04,
+			"attack_range": 7.8,
+			"move_speed": 6.2,
+		},
+		"ratings": {"attack": 10, "survival": 4, "skill": 7, "difficulty": 4},
+		"recommended_items": ["boots_as", "endless_blade", "blood_blade", "doomsday", "breaker", "immortal_mail"],
+		"default_lane": "BOT",
+		"passive": {
+			"name": "炮手本能",
+			"desc": "普攻命中叠加暴击率(+6%/层)与攻击力(+12/层)，最多5层；架起炮台后普攻变为超远重炮造成范围爆炸伤害。"
+		},
+		"skills": [
+			{
+				"key": "Q", "name": "追击潜能", "short": "追击",
+				"cd": [9.0, 8.4, 7.8, 7.2, 6.6, 6.0], "cost": 50.0, "range": 5.5,
+				"indicator": "self",
+				"desc": "清除减速并在3秒内提升40%移速与60点攻击；若正在架炮则立即收炮并获得护盾。"
+			},
+			{
+				"key": "E", "name": "警戒地雷", "short": "地雷",
+				"cd": [8.0, 7.5, 7.0, 6.5, 6.0, 5.5], "cost": 60.0, "range": 9.0,
+				"indicator": "circle", "radius": 2.4,
+				"desc": "向目标点布置机关雷阵，短暂延时后引爆造成范围物理伤害、减速45%，并为自身提供护盾。"
+			},
+			{
+				"key": "R", "name": "重装炮台", "short": "炮台",
+				"cd": [22.0, 19.0, 16.0], "cost": 100.0, "range": 11.5,
+				"indicator": "self", "radius": 11.5,
+				"desc": "架起重装攻城炮台持续8秒：大幅提高双抗与攻击，射程延伸至11.5且普攻附带3.2米群体轰炸！"
+			},
+		]
+	},
+
+	"daqiao": {
+		"id": "daqiao",
+		"name": "大乔",
+		"title": "沧海之曜",
+		"role": "辅助 / 游走",
+		"lane_hint": "游走 / 辅助",
+		"quote": "守望着天空、大海和你的归途。",
+		"weapon": "宿命青灯杖",
+		"resource_type": "mana",
+		"resource_name": "法力",
+		"color": Color(0.28, 0.84, 0.88),
+		"accent": Color(0.95, 0.86, 0.50),
+		"stats": {
+			"max_hp": 3280.0, "hp_growth": 255.0,
+			"max_mana": 540.0, "mana_growth": 45.0,
+			"hp_regen": 10.5, "mana_regen": 7.5,
+			"ad": 142.0, "ad_growth": 9.0,
+			"ap": 45.0, "ap_growth": 14.0,
+			"armor": 98.0, "armor_growth": 16.0,
+			"mr": 68.0, "mr_growth": 11.0,
+			"attack_speed": 0.95, "as_growth": 0.02,
+			"attack_range": 6.4,
+			"move_speed": 6.5,
+		},
+		"ratings": {"attack": 5, "survival": 7, "skill": 9, "difficulty": 5},
+		"recommended_items": ["boots_resist", "vamp_book", "omen_armor", "witch_cloak", "echo_staff", "immortal_mail"],
+		"default_lane": "BOT",
+		"passive": {
+			"name": "川流不息",
+			"desc": "每次释放技能自动为附近生命最低的友方英雄恢复生命，并持续提升附近队友12%移动速度。"
+		},
+		"skills": [
+			{
+				"key": "Q", "name": "鲤跃之潮", "short": "海潮",
+				"cd": [7.0, 6.5, 6.0, 5.5, 5.0, 4.5], "cost": 55.0, "range": 9.5,
+				"indicator": "arrow", "radius": 1.8,
+				"desc": "召唤海潮涌向前方击退敌人并造成法术伤害，同时赋予沿途友军短暂加速。"
+			},
+			{
+				"key": "E", "name": "绝断潮汐", "short": "法阵",
+				"cd": [9.0, 8.4, 7.8, 7.2, 6.6, 6.0], "cost": 65.0, "range": 8.8,
+				"indicator": "circle", "radius": 2.8,
+				"desc": "在指定地点召唤潮汐法阵，造成爆发法术伤害并眩晕敌人0.8秒，同时为圈内友军套盾。"
+			},
+			{
+				"key": "R", "name": "沧海之门", "short": "漩涡",
+				"cd": [28.0, 24.0, 20.0], "cost": 100.0, "range": 9.0,
+				"indicator": "circle", "radius": 4.6,
+				"desc": "开启大海漩涡震伤并减速敌人，同时为大阵周围友方英雄提供高额护盾与45%攻速加成，并号召附近友军齐聚！"
 			},
 		]
 	}

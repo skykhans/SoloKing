@@ -3,8 +3,11 @@ extends RefCounted
 
 
 static var _torus_mesh: TorusMesh = null
-static var _cyl_mesh: CylinderMesh = null
 static var _sphere_mesh: SphereMesh = null
+static var _slash_mesh: ArrayMesh
+static var _impact_mesh: ArrayMesh
+static var _aoe_mesh: PlaneMesh
+static var _aoe_shader: Shader
 
 
 static func _get_torus() -> TorusMesh:
@@ -17,16 +20,6 @@ static func _get_torus() -> TorusMesh:
 	return _torus_mesh
 
 
-static func _get_cyl() -> CylinderMesh:
-	if _cyl_mesh == null:
-		_cyl_mesh = CylinderMesh.new()
-		_cyl_mesh.top_radius = 1.0
-		_cyl_mesh.bottom_radius = 1.0
-		_cyl_mesh.height = 1.0
-		_cyl_mesh.radial_segments = 24
-	return _cyl_mesh
-
-
 static func _get_sphere() -> SphereMesh:
 	if _sphere_mesh == null:
 		_sphere_mesh = SphereMesh.new()
@@ -37,14 +30,16 @@ static func _get_sphere() -> SphereMesh:
 	return _sphere_mesh
 
 
-static func _make_fx_mat(col: Color, alpha: float = 0.82, emission: float = 1.8) -> StandardMaterial3D:
+static func _make_fx_mat(col: Color, alpha: float = 0.82, emission: float = 1.8, vertex_color: bool = false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(col.r, col.g, col.b, alpha)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.emission_enabled = true
-	m.emission = col
-	m.emission_energy_multiplier = emission
+	m.vertex_color_use_as_albedo = vertex_color
+	if emission > 0.0:
+		m.emission_enabled = true
+		m.emission = col
+		m.emission_energy_multiplier = emission
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return m
 
@@ -71,19 +66,42 @@ static func spawn_ring(arena: Node3D, pos: Vector3, max_radius: float, col: Colo
 static func spawn_aoe_flash(arena: Node3D, pos: Vector3, radius: float, col: Color, duration: float = 0.34) -> void:
 	if arena == null:
 		return
+	if _aoe_mesh == null:
+		_aoe_mesh = PlaneMesh.new()
+		_aoe_shader = Shader.new()
+		_aoe_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled, fog_disabled;
+
+uniform vec4 tint : source_color;
+uniform float opacity = 1.0;
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float angle = atan(p.y, p.x);
+	float grain = 0.72 + 0.28 * sin(39.0 * r + 4.0 * sin(9.0 * angle));
+	float rim = smoothstep(0.78, 0.91, r) * (1.0 - smoothstep(0.94, 1.0, r));
+	float wake = smoothstep(0.40, 0.77, r) * (1.0 - smoothstep(0.78, 0.88, r));
+	ALBEDO = mix(tint.rgb, vec3(1.0, 0.94, 0.82), 0.43 * rim);
+	ALPHA = opacity * (0.82 * rim + 0.34 * wake * grain + 0.08 * (1.0 - smoothstep(0.0, 0.85, r)));
+}
+"""
 	var mi := MeshInstance3D.new()
-	mi.mesh = _get_cyl()
+	mi.mesh = _aoe_mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := _make_fx_mat(col, 0.48, 1.6)
+	var mat := ShaderMaterial.new()
+	mat.shader = _aoe_shader
+	mat.set_shader_parameter("tint", col)
 	mi.material_override = mat
 	mi.position = Vector3(pos.x, 0.14, pos.z)
-	mi.scale = Vector3(radius * 0.35, 0.12, radius * 0.35)
+	mi.scale = Vector3(radius * 0.35, 1.0, radius * 0.35)
 	arena.add_child(mi)
 
 	var tw := arena.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3(radius, 0.12, radius), duration * 0.45).set_ease(Tween.EASE_OUT)
-	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
+	tw.tween_property(mi, "scale", Vector3(radius, 1.0, radius), duration * 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_method(func(opacity: float) -> void: mat.set_shader_parameter("opacity", opacity), 1.0, 0.0, duration)
 	tw.chain().tween_callback(mi.queue_free)
 
 
@@ -93,31 +111,76 @@ static func spawn_slash_arc(arena: Node3D, pos: Vector3, dir: Vector3, length: f
 	var d := Vector3(dir.x, 0.0, dir.z).normalized()
 	if d.length_squared() < 0.01:
 		d = Vector3(0.0, 0.0, -1.0)
-	var holder := Node3D.new()
-	holder.position = Vector3(pos.x, 1.05, pos.z) + d * (length * 0.25)
-	holder.rotation.y = atan2(-d.x, -d.z)
-	arena.add_child(holder)
+	if _slash_mesh == null:
+		const EDGE_LAYERS := [Vector3(0.0, 0.49, 0.0), Vector3(0.62, 0.76, 0.63),
+			Vector3(0.87, 1.0, 1.0), Vector3(0.96, 1.0, 0.94), Vector3(1.0, 1.0, 0.0)]
+		const SEGMENTS := 30
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(SEGMENTS + 1):
+			var fraction := float(i) / SEGMENTS
+			var angle := lerpf(-1.10, 1.10, fraction)
+			var arc := Vector3(sin(angle), 0.0, -cos(angle))
+			var taper := sin(PI * fraction)
+			for layer in EDGE_LAYERS:
+				var extent: float = 1.0 - 0.40 * taper * (1.0 - layer.x)
+				surface.set_color(Color(layer.y, layer.y, layer.y, layer.z * taper))
+				surface.add_vertex(arc * extent + Vector3.UP * (fraction - 0.5) * 0.64)
+		for i in SEGMENTS:
+			for layer in range(EDGE_LAYERS.size() - 1):
+				var a := i * EDGE_LAYERS.size() + layer
+				var b := a + EDGE_LAYERS.size()
+				for index in [a, b, a + 1, a + 1, b, b + 1]:
+					surface.add_index(index)
+		_slash_mesh = surface.commit()
 
-	var mat := _make_fx_mat(col, 0.90, 2.2)
-	var segs := 7
-	for i in segs:
-		var t := (float(i) / float(segs - 1) - 0.5) * 1.4
-		var blade := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(width * 0.34, 0.16, length * 0.42)
-		blade.mesh = box
-		blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		blade.material_override = mat
-		var ang := t * 0.85
-		blade.position = Vector3(sin(ang) * length * 0.45, 0.0, -cos(ang) * length * 0.45)
-		blade.rotation.y = -ang
-		holder.add_child(blade)
+	var blade := MeshInstance3D.new()
+	blade.mesh = _slash_mesh
+	blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := _make_fx_mat(col.lerp(Color("fff1d6"), 0.43), 0.97, 0.0, true)
+	blade.material_override = mat
+	blade.position = Vector3(pos.x, 1.05, pos.z) + d * (length * 0.23)
+	blade.rotation.y = atan2(-d.x, -d.z)
+	blade.scale = Vector3(width * 0.60, 1.0, length * 0.54)
+	arena.add_child(blade)
 
 	var tw := arena.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(holder, "scale", Vector3(1.25, 0.5, 1.25), duration).set_ease(Tween.EASE_OUT)
-	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
-	tw.chain().tween_callback(holder.queue_free)
+	tw.tween_property(blade, "scale", blade.scale * 1.24, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(blade.queue_free)
+
+
+static func spawn_impact(arena: Node3D, pos: Vector3, col: Color, critical: bool) -> void:
+	if _impact_mesh == null:
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in 7:
+			var angle := float(i) * TAU / 7.0
+			var ray := Vector3(sin(angle), 0.34 + cos(angle * 2.0) * 0.37, cos(angle))
+			var side := Vector3(ray.z, 0.0, -ray.x) * 0.13
+			var base := ray * 0.42
+			var tip := ray * (1.06 if i % 2 == 0 else 0.74)
+			var edge := Color(0.85, 0.85, 0.85, 0.0)
+			var rear := ray * 0.10
+			surface.add_triangle_fan(PackedVector3Array([base, rear, base - side, tip, base + side, rear]),
+				PackedVector2Array(), PackedColorArray([Color.WHITE, edge, edge, edge, edge, edge]))
+		_impact_mesh = surface.commit()
+
+	var spark := MeshInstance3D.new()
+	spark.mesh = _impact_mesh
+	spark.position = pos
+	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := _make_fx_mat(col.lerp(Color("fff1d6"), 0.65), 1.0, 0.0, true)
+	spark.material_override = mat
+	var size := 1.44 if critical else 1.15
+	spark.scale = Vector3.ONE * size * 0.78
+	arena.add_child(spark)
+	var tw := arena.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(spark, "scale", Vector3.ONE * size, 0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(spark.queue_free)
 
 
 static func spawn_beam(arena: Node3D, from_pos: Vector3, to_pos: Vector3, width: float, col: Color, duration: float = 0.22) -> void:
