@@ -15,6 +15,7 @@ var has_minion_protection: bool = false
 var _scan_timer: float = 0.0
 var _lock_beam: MeshInstance3D = null
 var _lock_mat: StandardMaterial3D = null
+var _was_targeting_player: bool = false
 
 
 func setup(p_arena: Node3D, p_team: int, p_lane: String, p_tier: int, p_name: String, pos: Vector3, is_1v1: bool = false) -> void:
@@ -111,9 +112,15 @@ func notify_hero_aggro(offender: UnitBase) -> void:
 			hero_hit_streak = 0
 
 
+func has_early_protection() -> bool:
+	return tier == 1 and arena != null and not bool(arena.get("is_1v1")) and not bool(arena.get("is_training")) and float(arena.get("match_time")) < 240.0
+
+
 func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical", is_crit: bool = false, tag: String = "") -> float:
 	if has_minion_protection:
 		raw_amount *= 0.30
+	if has_early_protection() and source != null and source is HeroUnit:
+		raw_amount *= 0.65
 	return super.take_damage(source, raw_amount, dmg_type, is_crit, tag)
 
 
@@ -223,12 +230,18 @@ func _update_range_ring_color() -> void:
 		return
 
 	var col := Color(0.75, 0.55, 0.25, 0.25)
+	var targeting_player := false
 	if player != null and is_instance_valid(player) and player.alive:
 		var d := _flat_dist(player.global_position)
 		if current_target == player:
 			col = Color(1.0, 0.16, 0.16, 0.68)
+			targeting_player = true
 		elif d <= attack_range + 2.5:
 			col = Color(1.0, 0.72, 0.18, 0.45) if not has_minion_protection else Color(1.0, 0.30, 0.20, 0.52)
+	if targeting_player and not _was_targeting_player:
+		if arena and arena.has_method("play_battle_sfx"):
+			arena.call("play_battle_sfx", "ping", global_position, -9.0, 0.02, 0.8)
+	_was_targeting_player = targeting_player
 	_range_mat.albedo_color = col
 	_range_mat.emission = Color(col.r, col.g, col.b)
 

@@ -72,6 +72,60 @@ const ITEMS: Dictionary = {
 		"desc": "+90 法术防御；抵抗鞋/魔女/复活甲前置"
 	},
 
+	# 打野 Jungle
+	"jungle_axe": {
+		"id": "jungle_axe", "name": "巨人之握", "category": "打野", "cost": 2080,
+		"color": Color(0.86, 0.36, 0.18),
+		"builds_from": ["ruby_crystal", "cloth_armor"],
+		"stats": {"max_hp": 1100.0, "cdr": 0.10, "move_speed": 0.45},
+		"passive": "jungle_burn",
+		"desc": "+1100 生命, +10% 冷却, +0.45 移速；对野怪伤害+40%且打野经验+30%；击杀野怪可叠加生命(最高15层)"
+	},
+	"jungle_blade": {
+		"id": "jungle_blade", "name": "追击刀锋", "category": "打野", "cost": 2120,
+		"color": Color(0.96, 0.28, 0.24),
+		"builds_from": ["iron_sword", "dagger"],
+		"stats": {"ad": 75.0, "attack_speed": 0.30, "cdr": 0.10, "move_speed": 0.45},
+		"passive": "jungle_atk",
+		"desc": "+75 攻击, +30% 攻速, +10% 冷却, +0.45 移速；对野怪伤害+40%、打野经验+30%并击杀叠攻"
+	},
+	"jungle_staff": {
+		"id": "jungle_staff", "name": "符文大剑", "category": "打野", "cost": 2120,
+		"color": Color(0.32, 0.68, 1.0),
+		"builds_from": ["spell_tome", "mana_gem"],
+		"stats": {"ap": 140.0, "max_mana": 400.0, "cdr": 0.10, "move_speed": 0.45},
+		"passive": "jungle_ap",
+		"desc": "+140 法强, +400 法力, +10% 冷却；对野怪伤害+40%、打野经验+30%且施法强化普攻附魔伤"
+	},
+
+	# 游走 Support
+	"support_gem": {
+		"id": "support_gem", "name": "极影", "category": "游走", "cost": 1820,
+		"color": Color(0.28, 0.90, 0.72),
+		"builds_from": ["ruby_crystal", "dagger"],
+		"stats": {"max_hp": 900.0, "move_speed": 0.55, "cdr": 0.10},
+		"passive": "support_aura",
+		"desc": "游击：周围有友军不抢兵线经济并额外获金币；光环：自身与周围友军+25%攻速与+10%冷却"
+	},
+	"support_shield": {
+		"id": "support_shield", "name": "救赎之翼", "category": "游走", "cost": 1880,
+		"color": Color(1.0, 0.85, 0.38),
+		"builds_from": ["ruby_crystal", "cloth_armor"],
+		"stats": {"max_hp": 1100.0, "armor": 120.0, "move_speed": 0.55},
+		"passive": "support_roam",
+		"active": "rescue_shield", "active_cd": 60.0,
+		"desc": "游击不抢线；【主动·救援(Z)】：立即为自身及附近友方英雄提供高额护盾与30%加速(冷却60秒)"
+	},
+	"support_wolf": {
+		"id": "support_wolf", "name": "奔狼纹章", "category": "游走", "cost": 1880,
+		"color": Color(0.75, 0.52, 1.0),
+		"builds_from": ["ruby_crystal"],
+		"stats": {"max_hp": 950.0, "move_speed": 0.65, "cdr": 0.10},
+		"passive": "support_roam",
+		"active": "wolf_rush", "active_cd": 60.0,
+		"desc": "游击不抢线；【主动·奔腾(Z)】：全队附近友军3秒内逐渐提升最高55%移速强开团(冷却60秒)"
+	},
+
 	# 移动 Shoes
 	"boots_as": {
 		"id": "boots_as", "name": "急速战靴", "category": "移动", "cost": 710,
@@ -148,6 +202,21 @@ const ITEMS: Dictionary = {
 		"passive": "breaker",
 		"desc": "+180 物理攻击；对生命低于50%的敌人伤害额外提升30%"
 	},
+	"anti_heal_blade": {
+		"id": "anti_heal_blade", "name": "制裁之刃", "category": "攻击", "cost": 1860,
+		"color": Color(0.95, 0.24, 0.38),
+		"builds_from": ["vamp_scythe", "iron_sword"],
+		"stats": {"ad": 100.0, "attack_speed": 0.15, "life_steal": 0.15},
+		"passive": "grievous",
+		"desc": "+100 攻击, +15% 攻速, +15% 吸血；【重伤】：命中目标使其生命回复效果降低45%，持续3秒"
+	},
+	"dawn_bow": {
+		"id": "dawn_bow", "name": "破晓", "category": "攻击", "cost": 3250,
+		"color": Color(1.0, 0.84, 0.30),
+		"builds_from": ["dagger", "storm_blade"],
+		"stats": {"ad": 50.0, "attack_speed": 0.35, "crit_chance": 0.15, "armor_pen_pct": 0.40},
+		"desc": "+50 攻击, +35% 攻速, +15% 暴击；【破甲】：获得40%物理护甲穿透（克制高护甲前排）"
+	},
 
 	# 法术 Magic
 	"vamp_book": {
@@ -187,6 +256,22 @@ const ITEMS: Dictionary = {
 		"stats": {"ap": 150.0, "max_mana": 400.0, "mana_regen": 8.0},
 		"passive": "lifeline",
 		"desc": "+150 法强, +400 法力；生命低于30%时自动解控并获得护盾(冷却90秒)"
+	},
+	"anti_heal_book": {
+		"id": "anti_heal_book", "name": "梦魇之牙", "category": "法术", "cost": 2050,
+		"color": Color(0.84, 0.32, 0.96),
+		"builds_from": ["magic_wand", "spell_tome"],
+		"stats": {"ap": 210.0, "cdr": 0.08, "move_speed": 0.35},
+		"passive": "grievous",
+		"desc": "+210 法强, +8% 冷却, +0.35 移速；【重伤】：技能命中降低目标45%生命回复，持续3秒"
+	},
+	"golden_orb": {
+		"id": "golden_orb", "name": "辉月", "category": "法术", "cost": 1990,
+		"color": Color(1.0, 0.90, 0.45),
+		"builds_from": ["magic_wand"],
+		"stats": {"ap": 160.0, "cdr": 0.10},
+		"active": "stasis_gold", "active_cd": 90.0,
+		"desc": "+160 法强, +10% 冷却；【主动·月之守护(Z)】：免疫一切伤害与控制1.5秒（冷却90秒）"
 	},
 
 	# 防御 Defense
@@ -230,6 +315,14 @@ const ITEMS: Dictionary = {
 		"passive": "revive",
 		"desc": "+140 护甲, +140 法抗；阵亡2秒后原地复活并恢复50%生命（冷却120秒）"
 	},
+	"sky_dome": {
+		"id": "sky_dome", "name": "纯净苍穹", "category": "防御", "cost": 2120,
+		"color": Color(0.42, 0.88, 1.0),
+		"builds_from": ["iron_sword", "ruby_crystal"],
+		"stats": {"ad": 90.0, "max_hp": 500.0, "cdr": 0.10},
+		"active": "sky_shield", "active_cd": 90.0,
+		"desc": "+90 攻击, +500 生命, +10% 冷却；【主动·驱散(Z)】：可在被控时开启，3秒内减伤35%"
+	},
 }
 
 const COMPONENT_ORDER: Array[String] = [
@@ -239,9 +332,11 @@ const COMPONENT_ORDER: Array[String] = [
 
 const ITEM_ORDER: Array[String] = [
 	"boots_as", "boots_resist", "boots_magic", "boots_cdr",
-	"shadow_axe", "blood_blade", "doomsday", "master_sword", "endless_blade", "breaker",
-	"vamp_book", "echo_staff", "scholar_hat", "void_staff", "moon_orb",
-	"red_cape", "omen_armor", "witch_cloak", "thorns_armor", "immortal_mail",
+	"jungle_axe", "jungle_blade", "jungle_staff",
+	"support_gem", "support_shield", "support_wolf",
+	"shadow_axe", "blood_blade", "doomsday", "master_sword", "endless_blade", "breaker", "anti_heal_blade", "dawn_bow",
+	"vamp_book", "echo_staff", "scholar_hat", "void_staff", "moon_orb", "anti_heal_book", "golden_orb",
+	"red_cape", "omen_armor", "witch_cloak", "thorns_armor", "immortal_mail", "sky_dome",
 ]
 
 

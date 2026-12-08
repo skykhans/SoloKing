@@ -2,7 +2,7 @@ class_name JungleMonster
 extends UnitBase
 
 var camp_id: String = ""
-var kind: String = "wolf" # "blue_buff", "red_buff", "wolf", "boar", "boss_overlord", "boss_tyrant"
+var kind: String = "wolf" # "blue_buff", "red_buff", "wolf", "boar", "boss_overlord", "boss_tyrant", "boss_storm"
 var home_pos: Vector3 = Vector3.ZERO
 var leash_radius: float = 9.0
 var respawn_duration: float = 45.0
@@ -11,6 +11,8 @@ var gold_reward: int = 65
 var exp_reward: float = 95.0
 var current_target: UnitBase = null
 var resetting: bool = false
+var initial_sealed: bool = false
+var boss_tier: int = 0 # 0=普通首领, 1=10分钟暗影进化, 2=20分钟风暴龙王
 
 
 func setup(p_arena: Node3D, data: Dictionary) -> void:
@@ -23,33 +25,99 @@ func setup(p_arena: Node3D, data: Dictionary) -> void:
 	home_pos = Vector3(data["pos"].x, 0.0, data["pos"].z)
 	global_position = home_pos
 
+	_apply_monster_stats()
+	hp = max_hp
+	hp_regen = 0.0
+	visual_root = HeroMeshFactory.build_jungle_visual(kind)
+	add_child(visual_root)
+	body_node = visual_root.find_child("Body", true, false)
+
+	# 5v5 峡谷暴君/主宰开局封印至 2:00 首刷（训练营除外）
+	if is_boss() and arena != null and not bool(arena.get("is_1v1")) and not bool(arena.get("is_training")):
+		initial_sealed = true
+		alive = false
+		visible = false
+		respawn_timer = 120.0
+
+
+func _apply_monster_stats() -> void:
+	var m_time := float(arena.get("match_time")) if arena and arena.get("match_time") != null else 0.0
 	match kind:
 		"boss_overlord":
-			max_hp = 7800.0
-			ad = 215.0
-			armor = 130.0
-			mr = 110.0
+			if m_time >= 1200.0:
+				boss_tier = 2
+				kind = "boss_storm"
+				unit_name = "风暴龙王"
+				max_hp = 13800.0
+				ad = 320.0
+				armor = 165.0
+				mr = 150.0
+				gold_reward = 320
+				exp_reward = 360.0
+			elif m_time >= 600.0:
+				boss_tier = 1
+				unit_name = "暗影主宰"
+				max_hp = 10400.0
+				ad = 260.0
+				armor = 148.0
+				mr = 125.0
+				gold_reward = 260
+				exp_reward = 300.0
+			else:
+				boss_tier = 0
+				unit_name = "主宰"
+				max_hp = 7800.0
+				ad = 215.0
+				armor = 130.0
+				mr = 110.0
+				gold_reward = 220
+				exp_reward = 260.0
 			attack_range = 3.8
 			attack_speed = 0.85
 			move_speed = 4.6
 			unit_radius = 1.45
 			leash_radius = 9.5
-			respawn_duration = 95.0
-			gold_reward = 220
-			exp_reward = 260.0
+			respawn_duration = 120.0 if boss_tier == 2 else 95.0
+		"boss_storm":
+			boss_tier = 2
+			unit_name = "风暴龙王"
+			max_hp = 13800.0
+			ad = 320.0
+			armor = 165.0
+			mr = 150.0
+			attack_range = 4.0
+			attack_speed = 0.92
+			move_speed = 4.7
+			unit_radius = 1.55
+			leash_radius = 9.5
+			respawn_duration = 120.0
+			gold_reward = 320
+			exp_reward = 360.0
 		"boss_tyrant":
-			max_hp = 7200.0
-			ad = 200.0
-			armor = 120.0
-			mr = 105.0
+			if m_time >= 600.0:
+				boss_tier = 1
+				unit_name = "暗影暴君"
+				max_hp = 9600.0
+				ad = 245.0
+				armor = 138.0
+				mr = 120.0
+				gold_reward = 240
+				exp_reward = 280.0
+			else:
+				boss_tier = 0
+				unit_name = "暴君"
+				max_hp = 7200.0
+				ad = 200.0
+				armor = 120.0
+				mr = 105.0
+				gold_reward = 200
+				exp_reward = 240.0
 			attack_range = 3.6
 			attack_speed = 0.90
 			move_speed = 4.6
 			unit_radius = 1.40
 			leash_radius = 9.5
 			respawn_duration = 90.0
-			gold_reward = 200
-			exp_reward = 240.0
 		"blue_buff", "red_buff":
 			max_hp = 2900.0
 			ad = 112.0
@@ -90,15 +158,9 @@ func setup(p_arena: Node3D, data: Dictionary) -> void:
 			gold_reward = 68
 			exp_reward = 95.0
 
-	hp = max_hp
-	hp_regen = 0.0
-	visual_root = HeroMeshFactory.build_jungle_visual(kind)
-	add_child(visual_root)
-	body_node = visual_root.find_child("Body", true, false)
-
 
 func is_boss() -> bool:
-	return kind == "boss_overlord" or kind == "boss_tyrant"
+	return kind == "boss_overlord" or kind == "boss_tyrant" or kind == "boss_storm"
 
 
 func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical", is_crit: bool = false, tag: String = "") -> float:
@@ -112,7 +174,13 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 
 
 func respawn_now() -> void:
+	if is_boss():
+		_apply_monster_stats()
+		if visual_root and boss_tier > 0:
+			var s := 1.24 if boss_tier == 2 else 1.12
+			visual_root.scale = Vector3.ONE * s
 	alive = true
+	initial_sealed = false
 	hp = max_hp
 	shield = 0.0
 	shield_timer = 0.0
@@ -132,6 +200,8 @@ func respawn_now() -> void:
 	resetting = false
 	global_position = home_pos
 	visible = true
+	if is_boss() and arena and arena.has_method("on_boss_respawned"):
+		arena.call("on_boss_respawned", self)
 
 
 func _process(dt: float) -> void:

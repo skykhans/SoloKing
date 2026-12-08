@@ -1,6 +1,10 @@
 class_name HeroUnit
 extends UnitBase
 
+const ArcanaData := preload("res://scripts/data/ArcanaData.gd")
+const RECOVERY_DURATION := 30.0
+const RECALL_DURATION := 4.0
+
 signal stats_changed
 signal skill_upgraded(slot: int)
 signal item_purchased(item_id: String)
@@ -29,16 +33,27 @@ var multi_kill_timer: float = 0.0
 var kill_streak: int = 0
 var last_shutdown_streak: int = 0
 var hero_damage_dealt: float = 0.0
+var towers_destroyed: int = 0
 var respawn_timer: float = 0.0
 
 # 装备与冷却
 var equipment: Array[String] = []
+var preordered_item_id: String = ""
 var skill_cooldowns: Array[float] = [0.0, 0.0, 0.0]
 var summoner_id: String = "flash"
 var summoner_cd: float = 0.0
 var recovery_cd: float = 0.0
 var recall_timer: float = 0.0
 var is_recalling: bool = false
+var jungle_stacks: int = 0
+var active_item_cd: float = 0.0
+var support_aura_timer: float = 0.0
+var portal_cd: float = 0.0
+var storm_dragon_timer: float = 0.0
+var _storm_shield_tick: float = 0.0
+var _support_aura_tick: float = 0.0
+var daqiao_gate_pos: Vector3 = Vector3.ZERO
+var daqiao_gate_timer: float = 0.0
 
 # 装备被动状态
 var item_passives: Dictionary = {}
@@ -120,6 +135,7 @@ var daqiao_speed_timer: float = 0.0
 var daqiao_aura_timer: float = 0.0
 var ally_as_buff_timer: float = 0.0
 var heal_speed_timer: float = 0.0
+var fountain_speed_timer: float = 0.0
 var _daqiao_aura_tick: float = 0.0
 
 
@@ -224,6 +240,112 @@ func _play_sfx(sfx_name: String, volume_db: float = -6.0, pitch_jitter: float = 
 		AudioSynth.play(sfx_name, volume_db, pitch_jitter, min_interval)
 
 
+func has_jungle_item() -> bool:
+	return item_passives.has("jungle_burn") or item_passives.has("jungle_atk") or item_passives.has("jungle_ap")
+
+
+func has_support_item() -> bool:
+	return item_passives.has("support_aura") or item_passives.has("support_roam")
+
+
+func on_jungle_monster_killed(_monster: UnitBase) -> void:
+	if not has_jungle_item():
+		return
+	if jungle_stacks < 15:
+		jungle_stacks += 1
+		recalc_stats()
+
+
+func get_active_item_id() -> String:
+	for priority_id in ["golden_orb", "sky_dome", "support_shield", "support_wolf"]:
+		if equipment.has(priority_id):
+			return priority_id
+	for id in equipment:
+		if ItemData.get_item(id).has("active"):
+			return id
+	return ""
+
+
+func can_use_active_item() -> bool:
+	if not alive or active_item_cd > 0.0:
+		return false
+	var id := get_active_item_id()
+	if id == "":
+		return false
+	var act := String(ItemData.get_item(id).get("active", ""))
+	if is_stunned() and act != "sky_shield":
+		return false
+	return true
+
+
+func use_active_item() -> bool:
+	if not can_use_active_item():
+		return false
+	var id := get_active_item_id()
+	var item := ItemData.get_item(id)
+	var act := String(item.get("active", ""))
+	var cd := float(item.get("active_cd", 90.0))
+	if arena and arena.get("training_no_cd") == true:
+		cd = 0.0
+	active_item_cd = cd
+	match act:
+		"stasis_gold":
+			cleanse_cc()
+			dash_active = false
+			invulnerable_timer = maxf(invulnerable_timer, 1.5)
+			SkillVFX.spawn_pillar(arena, global_position, 1.1, 4.5, Color(1.0, 0.90, 0.35), 1.4)
+			SkillVFX.spawn_ring(arena, global_position, 2.2, Color(1.0, 0.90, 0.35), 1.4)
+			if arena and arena.has_method("spawn_floating_text"):
+				arena.spawn_floating_text(global_position + Vector3(0, 2.6, 0), "辉月无敌!", Color(1.0, 0.92, 0.42), 1.2)
+			_play_sfx("shield", -4.0)
+		"sky_shield":
+			damage_reduction_pct = maxf(damage_reduction_pct, 0.35)
+			damage_reduction_timer = maxf(damage_reduction_timer, 3.0)
+			apply_shield(300.0 + ad * 0.50, 3.0)
+			SkillVFX.spawn_ring(arena, global_position, 2.5, Color(0.45, 0.90, 1.0), 0.45)
+			if arena and arena.has_method("spawn_floating_text"):
+				arena.spawn_floating_text(global_position + Vector3(0, 2.6, 0), "纯净苍穹 -35%伤!", Color(0.45, 0.92, 1.0), 1.15)
+			_play_sfx("shield", -5.0)
+		"rescue_shield":
+			var sh := 520.0 + float(level) * 75.0
+			var allies: Array = arena.get_units_in_radius(global_position, 7.5, team, false, true) if arena else [self]
+			for a in allies:
+				if a is HeroUnit:
+					var ah := a as HeroUnit
+					ah.apply_shield(sh, 3.5)
+					ah.heal_speed_timer = maxf(ah.heal_speed_timer, 2.0)
+					ah.recalc_stats()
+			SkillVFX.spawn_ring(arena, global_position, 6.5, Color(1.0, 0.86, 0.35), 0.45)
+			if arena and arena.has_method("spawn_floating_text"):
+				arena.spawn_floating_text(global_position + Vector3(0, 2.6, 0), "救赎护盾!", Color(1.0, 0.88, 0.38), 1.2)
+			_play_sfx("shield", -5.0)
+		"wolf_rush":
+			var allies: Array = arena.get_units_in_radius(global_position, 10.5, team, false, true) if arena else [self]
+			for a in allies:
+				if a is HeroUnit:
+					(a as HeroUnit).wolf_rush_timer = maxf((a as HeroUnit).wolf_rush_timer, 4.0)
+			SkillVFX.spawn_ring(arena, global_position, 7.5, Color(0.75, 0.50, 1.0), 0.45)
+			if arena and arena.has_method("spawn_floating_text"):
+				arena.spawn_floating_text(global_position + Vector3(0, 2.6, 0), "奔狼狂飙!", Color(0.82, 0.62, 1.0), 1.2)
+			_play_sfx("ult", -6.0)
+	stats_changed.emit()
+	return true
+
+
+func use_daqiao_gate() -> bool:
+	if not alive or daqiao_gate_timer <= 0.0 or is_stunned() or arena == null:
+		return false
+	daqiao_gate_timer = 0.0
+	SkillVFX.spawn_pillar(arena, global_position, 1.0, 4.0, Color(0.30, 0.90, 0.98), 0.4)
+	global_position = arena.resolve_unit_position(daqiao_gate_pos + Vector3(randf_range(-1.5, 1.5), 0.0, randf_range(-1.5, 1.5)), unit_radius, false)
+	SkillVFX.spawn_pillar(arena, global_position, 1.2, 4.5, Color(0.35, 0.95, 1.0), 0.5)
+	if arena.has_method("_update_bushes_and_visibility"):
+		arena.call("_update_bushes_and_visibility")
+	_play_sfx("water", -5.0)
+	stats_changed.emit()
+	return true
+
+
 func has_item_passive(passive_id: String) -> bool:
 	return item_passives.has(passive_id)
 
@@ -252,11 +374,31 @@ func recalc_stats() -> void:
 	crit_dmg = 1.75
 	cdr = 0.0
 	armor_pen = 0.0
+	armor_pen_pct = 0.0
 	magic_pen = 0.0
 	magic_pen_pct = 0.0
 	life_steal = 0.0
 	spell_vamp = 0.0
 	tenacity = 0.0
+
+	var arcana_ms_pct := 0.0
+	var apply_arcana := is_player or float(GameState.get_ai_difficulty_config().get("think_interval", 0.22)) <= 0.16
+	if apply_arcana:
+		var apage := GameState.get_hero_arcana(hero_id) if is_player else ArcanaData.get_preset(ArcanaData.default_preset_for_hero(hero_id))
+		var atot := ArcanaData.get_arcana_totals(apage)
+		ad += float(atot.get("ad", 0.0))
+		ap += float(atot.get("ap", 0.0))
+		max_hp += float(atot.get("max_hp", 0.0))
+		armor += float(atot.get("armor", 0.0))
+		hp_regen += float(atot.get("hp_regen", 0.0))
+		armor_pen += float(atot.get("armor_pen", 0.0))
+		magic_pen += float(atot.get("magic_pen", 0.0))
+		attack_speed += float(atot.get("attack_speed", 0.0))
+		crit_chance += float(atot.get("crit_chance", 0.0))
+		cdr += float(atot.get("cdr", 0.0))
+		life_steal += float(atot.get("life_steal", 0.0))
+		spell_vamp += float(atot.get("spell_vamp", 0.0))
+		arcana_ms_pct = float(atot.get("move_speed_pct", 0.0))
 
 	item_passives.clear()
 	for id in equipment:
@@ -277,6 +419,7 @@ func recalc_stats() -> void:
 		crit_dmg += float(istats.get("crit_dmg", 0.0))
 		cdr += float(istats.get("cdr", 0.0))
 		armor_pen += float(istats.get("armor_pen", 0.0))
+		armor_pen_pct = maxf(armor_pen_pct, float(istats.get("armor_pen_pct", 0.0)))
 		magic_pen += float(istats.get("magic_pen", 0.0))
 		magic_pen_pct = maxf(magic_pen_pct, float(istats.get("magic_pen_pct", 0.0)))
 		life_steal += float(istats.get("life_steal", 0.0))
@@ -284,6 +427,19 @@ func recalc_stats() -> void:
 		tenacity = minf(0.60, tenacity + float(istats.get("tenacity", 0.0)))
 		if item.has("passive"):
 			item_passives[item["passive"]] = true
+
+	if jungle_stacks > 0:
+		if item_passives.has("jungle_burn"):
+			max_hp += float(jungle_stacks) * 80.0
+		if item_passives.has("jungle_atk"):
+			ad += float(jungle_stacks) * 4.5
+			attack_speed += float(jungle_stacks) * 0.015
+		if item_passives.has("jungle_ap"):
+			ap += float(jungle_stacks) * 9.0
+
+	if item_passives.has("support_aura") or support_aura_timer > 0.0:
+		attack_speed += 0.25
+		cdr += 0.10
 
 	if item_passives.has("scholar"):
 		ap *= 1.30
@@ -297,6 +453,13 @@ func recalc_stats() -> void:
 	if overlord_buff_timer > 0.0:
 		max_hp += 400.0
 		hp_regen += 16.0
+	if storm_dragon_timer > 0.0:
+		ad += 80.0
+		ap += 120.0
+		move_speed *= 1.10
+
+	if arcana_ms_pct > 0.0:
+		move_speed *= (1.0 + arcana_ms_pct)
 
 	# 狂暴召唤师技能
 	if frenzy_timer > 0.0:
@@ -501,11 +664,23 @@ func buy_item(item_id: String) -> bool:
 		if pos >= 0:
 			equipment.remove_at(pos)
 	equipment.append(item_id)
+	if preordered_item_id == item_id:
+		preordered_item_id = ""
 	recalc_stats()
 	item_purchased.emit(item_id)
 	if is_player:
 		AudioSynth.play("coin", -7.0, 0.02, 0.05)
 	return true
+
+
+func set_preorder_item(item_id: String) -> void:
+	if item_id == "" or equipment.has(item_id) or preordered_item_id == item_id:
+		preordered_item_id = ""
+	elif not ItemData.get_item(item_id).is_empty():
+		preordered_item_id = item_id
+	if is_player:
+		AudioSynth.play("ui_click", -8.0, 0.03, 0.04)
+	stats_changed.emit()
 
 
 func sell_item(slot_idx: int) -> bool:
@@ -519,12 +694,88 @@ func sell_item(slot_idx: int) -> bool:
 	return true
 
 
+func _push_preorder_components(item_id: String, out: Array[String], depth: int = 0) -> void:
+	if out.size() >= 2 or depth > 3:
+		return
+	var reqs: Array = ItemData.get_item(item_id).get("builds_from", [])
+	for req_raw in reqs:
+		var req_id: String = String(req_raw)
+		if equipment.has(req_id):
+			continue
+		if can_buy_item(req_id):
+			if not out.has(req_id):
+				out.append(req_id)
+				return
+		else:
+			_push_preorder_components(req_id, out, depth + 1)
+			var fits_or_combines := equipment.size() < 6 or not get_consumed_components(req_id).is_empty()
+			if fits_or_combines and not out.has(req_id) and out.size() < 2:
+				out.append(req_id)
+				return
+
+
+func _promote_or_swap(list: Array[String], item_id: String, target_idx: int) -> void:
+	if equipment.has(item_id):
+		return
+	var cur := list.find(item_id)
+	if cur >= 0:
+		if cur > target_idx:
+			list.remove_at(cur)
+			list.insert(target_idx, item_id)
+	elif target_idx < list.size() and not equipment.has(list[target_idx]) and list[target_idx] != "immortal_mail":
+		list[target_idx] = item_id
+
+
+func get_adaptive_build_order() -> Array[String]:
+	if is_player:
+		return GameState.get_hero_build(hero_id)
+	var out: Array[String] = []
+	for id_raw in hero_def.get("recommended_items", []):
+		out.append(String(id_raw))
+	if assigned_lane == "JUNGLE" and not is_player:
+		var j_item := "jungle_staff" if hero_id == "zhugeliang" else ("jungle_axe" if hero_id == "zhangfei" else "jungle_blade")
+		_promote_or_swap(out, j_item, 1)
+	if (hero_id == "daqiao" or hero_id == "zhangfei") and out.size() >= 5 and assigned_lane == "BOT":
+		_promote_or_swap(out, "support_shield", 1)
+	if team == GameState.TEAM_BLUE or arena == null or out.size() < 5:
+		return out
+	if float(GameState.get_ai_difficulty_config().get("think_interval", 0.22)) > 0.16:
+		return out
+	var ap_threats := 0
+	var max_ap := 0.0
+	var armor_tanks := 0
+	var mr_sum := 0.0
+	var foe_cnt := 0
+	for h in arena.get_all_heroes():
+		if not is_instance_valid(h) or h.team == team:
+			continue
+		foe_cnt += 1
+		mr_sum += h.mr
+		if h.ap >= 220.0 or h.hero_id == "zhugeliang":
+			ap_threats += 1
+		max_ap = maxf(max_ap, h.ap)
+		if h.armor >= 200.0:
+			armor_tanks += 1
+	if foe_cnt == 0:
+		return out
+	var avg_mr := mr_sum / float(foe_cnt)
+	if (hero_id == "zhugeliang" or hero_id == "daqiao") and avg_mr >= 145.0:
+		_promote_or_swap(out, "void_staff", 2)
+	if (hero_id == "liubei" or hero_id == "machao" or hero_id == "huangzhong" or hero_id == "guanyu") and armor_tanks >= 2:
+		_promote_or_swap(out, "breaker", 2)
+	if (ap_threats >= 2 or max_ap >= 320.0) and not out.has("witch_cloak") and hero_id != "zhugeliang" and hero_id != "huangzhong":
+		_promote_or_swap(out, "witch_cloak", 4)
+	return out
+
+
 func get_recommended_next_items() -> Array[String]:
-	var rec: Array = hero_def.get("recommended_items", [])
+	var rec: Array[String] = get_adaptive_build_order()
 	var targets: Array[String] = []
+	if preordered_item_id != "" and not equipment.has(preordered_item_id) and not ItemData.get_item(preordered_item_id).is_empty():
+		targets.append(preordered_item_id)
 	for id_raw in rec:
 		var id: String = String(id_raw)
-		if not equipment.has(id):
+		if not equipment.has(id) and not targets.has(id):
 			targets.append(id)
 	if targets.is_empty():
 		return targets
@@ -533,22 +784,8 @@ func get_recommended_next_items() -> Array[String]:
 	if can_buy_item(primary):
 		out.append(primary)
 	else:
-		var reqs: Array = ItemData.get_item(primary).get("builds_from", [])
-		for req_raw in reqs:
-			var req_id: String = String(req_raw)
-			if not equipment.has(req_id):
-				# 若中阶散件(如风暴巨剑/大棒)有前置且买不起，先推基础件
-				if not can_buy_item(req_id):
-					var sub_reqs: Array = ItemData.get_item(req_id).get("builds_from", [])
-					for sr_raw in sub_reqs:
-						var sr_id: String = String(sr_raw)
-						if not equipment.has(sr_id) and not out.has(sr_id):
-							out.append(sr_id)
-							break
-				if not out.has(req_id):
-					out.append(req_id)
-					break
-		if not out.has(primary):
+		_push_preorder_components(primary, out)
+		if not out.has(primary) and out.size() < 2:
 			out.append(primary)
 	for tid in targets:
 		if not out.has(tid) and out.size() < 2:
@@ -556,7 +793,83 @@ func get_recommended_next_items() -> Array[String]:
 	return out
 
 
+func ai_manage_late_items() -> void:
+	if equipment.size() < 6 or gold < 1600:
+		return
+	var rec := get_recommended_next_items()
+	for id in rec:
+		if can_buy_item(id):
+			buy_item(id)
+			return
+	# 若6格均被非成装散件卡住无法合成，卖掉最便宜的非成装散件以腾出升级空间
+	var cheapest_idx := -1
+	var cheapest_cost := 999999
+	for i in equipment.size():
+		var item := ItemData.get_item(equipment[i])
+		if int(item.get("tier", 3)) < 3:
+			var c := int(item.get("cost", 500))
+			if c < cheapest_cost:
+				cheapest_cost = c
+				cheapest_idx = i
+	if cheapest_idx >= 0:
+		sell_item(cheapest_idx)
+
+
+func get_skill_dynamic_summary(slot: int) -> String:
+	if slot < 0 or slot > 2:
+		return ""
+	var r := float(maxi(1, skill_levels[slot]) - 1)
+	var prefix := "Lv.1预期" if skill_levels[slot] == 0 else "当前数值"
+	match hero_id:
+		"liubei":
+			match slot:
+				0: return "%s：下2次射击各额外附带 %d 物理伤害并提速35%%" % [prefix, int(round(ad * 0.38))]
+				1: return "%s：冲刺伤害 %d 物理（命中减少2秒冷却）" % [prefix, int(round(210.0 + 48.0 * r + ad * 0.90))]
+				2: return "%s：初始护盾 %d | 期间攻击+%d" % [prefix, int(round(1100.0 + 400.0 * r + ad * 1.15)), int(round(85.0 + 40.0 * r))]
+		"guanyu":
+			match slot:
+				0:
+					if guanyu_is_charged:
+						return "%s：冲锋劈斩 %d 物理伤害" % [prefix, int(round(340.0 + 75.0 * r + ad * 1.45))]
+					return "%s：旋风伤害 %d 物理（冲锋姿态可提升至 %d）" % [prefix, int(round(240.0 + 55.0 * r + ad * 1.10)), int(round(340.0 + 75.0 * r + ad * 1.45))]
+				1: return "%s：解控并加速（冲锋踩踏伤害 %d 物理）" % [prefix, int(round(270.0 + 60.0 * r + ad * 1.10))]
+				2: return "%s：全军冲锋10秒（冲锋碰撞 %d 物理）" % [prefix, int(round(360.0 + 115.0 * r + ad * 1.35))]
+		"machao":
+			match slot:
+				0: return "%s：投枪伤害 %d 物理并落枪触发强化突刺" % [prefix, int(round(250.0 + 55.0 * r + ad * 1.0))]
+				1: return "%s：天降标枪 %d 物理并减速30%%" % [prefix, int(round(240.0 + 52.0 * r + ad * 0.95))]
+				2: return "%s：每次收枪贯穿 %d 物理 + 强化突刺约 %d 物理" % [prefix, int(round(240.0 + 65.0 * r + ad * 0.85)), int(round(ad * 1.15 + get_effective_move_speed() * (22.0 + float(level) * 1.8)))]
+		"zhangfei":
+			var beast := zhangfei_beast_timer > 0.0
+			match slot:
+				0: return "%s：横扫/重砸 %d 物理" % [prefix, int(round((330.0 + 68.0 * r + ad * 1.25) if beast else (230.0 + 48.0 * r + ad * 0.95)))]
+				1:
+					if beast:
+						return "%s：狂兽跃击 %d 物理" % [prefix, int(round(330.0 + 70.0 * r + ad * 1.15))]
+					return "%s：自身护盾 %d | 友军护盾 %d" % [prefix, int(round(400.0 + 100.0 * r + max_hp * 0.08)), int(round((400.0 + 100.0 * r + max_hp * 0.08) * 0.85))]
+				2: return "%s：怒吼伤害 %d 物理 | 护盾 %d" % [prefix, int(round(440.0 + 130.0 * r + ad * 1.2)), int(round(max_hp * 0.40))]
+		"zhugeliang":
+			match slot:
+				0: return "%s：单波 %d 法术（多波命中后续40%%伤害）" % [prefix, int(round(240.0 + 48.0 * r + ap * 0.52))]
+				1: return "%s：起落法阵 %d 法术（重叠次击50%%）" % [prefix, int(round(200.0 + 40.0 * r + ap * 0.50))]
+				2: return "%s：元气弹 %d 法术 + 目标已损生命26%%" % [prefix, int(round(420.0 + 125.0 * r + ap * 0.72))]
+		"huangzhong":
+			match slot:
+				0: return "%s：攻防提速，攻击+%d（收炮获 %d 护盾）" % [prefix, 60, int(round(320.0 + ad * 0.60))]
+				1: return "%s：雷阵爆破 %d 物理 | 自身护盾 %d" % [prefix, int(round(230.0 + 50.0 * r + ad * 0.90)), int(round(340.0 + 60.0 * r + ad * 0.55))]
+				2: return "%s：架炮双抗+%d | 炮击首目标 %d 物理 + 60%%溅射" % [prefix, int(round(160.0 + 40.0 * r)), int(round(ad * 1.18))]
+		"daqiao":
+			var heal_v := 100.0 + float(level) * 10.0 + 22.0 * r + ap * 0.25
+			match slot:
+				0: return "%s：海潮 %d 法术 | 被动回血 %d" % [prefix, int(round(240.0 + 50.0 * r + ap * 0.65)), int(round(heal_v))]
+				1: return "%s：潮汐 %d 法术 | 群体护盾 %d" % [prefix, int(round(250.0 + 52.0 * r + ap * 0.70)), int(round(300.0 + 60.0 * r + ap * 0.55))]
+				2: return "%s：漩涡 %d 法术 | 全队护盾 %d（攻速+45%%）" % [prefix, int(round(380.0 + 95.0 * r + ap * 0.90)), int(round(440.0 + 140.0 * r + ap * 0.75))]
+	return ""
+
+
 func get_skill_cd_max(slot: int) -> float:
+	if arena and arena.get("training_no_cd") == true:
+		return 0.0
 	var sk: Dictionary = hero_def["skills"][slot]
 	var cds: Array = sk["cd"]
 	var rank := clampi(skill_levels[slot], 1, cds.size())
@@ -564,6 +877,8 @@ func get_skill_cd_max(slot: int) -> float:
 
 
 func get_skill_cost(slot: int) -> float:
+	if arena and arena.get("training_no_cd") == true:
+		return 0.0
 	var sk: Dictionary = hero_def["skills"][slot]
 	return float(sk["cost"])
 
@@ -610,6 +925,8 @@ func _process(dt: float) -> void:
 		recalc_stats()
 	_process_hero_timers(dt)
 	_process_dash(dt)
+	if walk_speed_norm <= 0.01 and not dash_active:
+		move_velocity = Vector3.ZERO
 	update_visual_anim(dt)
 
 	if _bagua_ring:
@@ -643,6 +960,8 @@ func get_effective_move_speed() -> float:
 			spd *= 1.12
 		if daqiao_aura_timer > 0.0:
 			spd *= 1.12
+		if fountain_speed_timer > 0.0:
+			spd *= 1.40
 		if hero_id == "machao" and machao_speed_timer > 0.0:
 			spd *= (1.0 + 0.42 * (machao_speed_timer / 2.5))
 		if hero_id == "huangzhong" and huangzhong_ult_timer > 0.0:
@@ -669,6 +988,48 @@ func _process_hero_timers(dt: float) -> void:
 		summoner_cd = maxf(0.0, summoner_cd - dt)
 	if recovery_cd > 0.0:
 		recovery_cd = maxf(0.0, recovery_cd - dt)
+	if active_item_cd > 0.0:
+		active_item_cd = maxf(0.0, active_item_cd - dt)
+	if portal_cd > 0.0:
+		portal_cd = maxf(0.0, portal_cd - dt)
+	if daqiao_gate_timer > 0.0:
+		daqiao_gate_timer = maxf(0.0, daqiao_gate_timer - dt)
+	if support_aura_timer > 0.0:
+		support_aura_timer -= dt
+		if support_aura_timer <= 0.0:
+			recalc_stats()
+	if storm_dragon_timer > 0.0:
+		storm_dragon_timer -= dt
+		_storm_shield_tick -= dt
+		if _storm_shield_tick <= 0.0:
+			_storm_shield_tick = 5.0
+			apply_shield(max_hp * 0.20, 5.0)
+		if storm_dragon_timer <= 0.0:
+			recalc_stats()
+	if arena and arena.get("training_no_cd") == true:
+		skill_cooldowns = [0.0, 0.0, 0.0]
+		summoner_cd = 0.0
+		active_item_cd = 0.0
+		recovery_cd = 0.0
+		zhuge_e_lock = 0.0
+		zhuge_e_charges = 3
+		machao_recall_lock = 0.0
+		if resource_type == "mana":
+			mana = max_mana
+		elif resource_type == "rage":
+			mana = 100.0
+	if has_item_passive("support_aura") and arena:
+		_support_aura_tick -= dt
+		if _support_aura_tick <= 0.0:
+			_support_aura_tick = 0.5
+			var allies: Array = arena.get_units_in_radius(global_position, 8.5, team, false, true)
+			for a in allies:
+				if a != self and a is HeroUnit:
+					var ah := a as HeroUnit
+					var had := ah.support_aura_timer > 0.0
+					ah.support_aura_timer = 1.0
+					if not had:
+						ah.recalc_stats()
 
 	if spellblade_cd > 0.0:
 		spellblade_cd = maxf(0.0, spellblade_cd - dt)
@@ -687,6 +1048,9 @@ func _process_hero_timers(dt: float) -> void:
 		heal_speed_timer -= dt
 		if heal_speed_timer <= 0.0:
 			recalc_stats()
+
+	if fountain_speed_timer > 0.0:
+		fountain_speed_timer = maxf(0.0, fountain_speed_timer - dt)
 
 	if frenzy_timer > 0.0:
 		frenzy_timer -= dt
@@ -1007,11 +1371,15 @@ func try_revive_passive() -> bool:
 
 
 func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical", is_crit: bool = false, tag: String = "") -> float:
+	if is_player and arena and arena.get("training_god_mode") == true:
+		return 0.0
 	if is_recalling and source != null and is_instance_valid(source) and source is UnitBase:
 		var su := source as UnitBase
 		if su.is_hero() or su.is_structure():
 			is_recalling = false
 			recall_timer = 0.0
+	if fountain_speed_timer > 0.0 and source != null and is_instance_valid(source) and source is HeroUnit and (source as HeroUnit).team != team:
+		fountain_speed_timer = 0.0
 
 	var dealt := super.take_damage(source, raw_amount, dmg_type, is_crit, tag)
 	var eff_dmg := _last_effective_damage
@@ -1040,6 +1408,8 @@ func perform_basic_attack(target: UnitBase) -> bool:
 	if not alive or is_stunned() or attack_cooldown > 0.0 or target == null or not target.alive:
 		return false
 	is_recalling = false
+	if fountain_speed_timer > 0.0 and target.is_hero():
+		fountain_speed_timer = 0.0
 	face_dir(target.global_position - global_position)
 	trigger_attack_anim()
 
@@ -1048,6 +1418,8 @@ func perform_basic_attack(target: UnitBase) -> bool:
 
 	var is_crit := randf() < crit_chance
 	var dmg_mult := crit_dmg if is_crit else 1.0
+	if is_crit:
+		_play_sfx("crit", -9.0, 0.05, 0.06)
 	var bonus_phys := 0.0
 	var used_spellblade := false
 	if spellblade_ready:
@@ -1156,7 +1528,7 @@ func perform_basic_attack(target: UnitBase) -> bool:
 				proj.slow_dur = 1.5
 				proj.burn_dps = 45.0 + float(level) * 8.0
 				proj.burn_dur = 2.0
-			_play_sfx("heavy_hit" if turret_on else "spear", -9.0)
+			_play_sfx("cannon" if turret_on else "spear", -8.0)
 		"daqiao":
 			var ddmg := ad * dmg_mult + bonus_phys
 			if has_item_passive("doomsday") and not target.is_structure():
@@ -1620,7 +1992,7 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 				if hit_u and is_instance_valid(hit_u) and hit_u.alive:
 					hit_u.apply_knockback(dir, 10.5, 0.26)
 			SkillVFX.spawn_slash_arc(arena, global_position, dir, 5.2, 2.0, Color(0.32, 0.94, 0.92), 0.28)
-			_play_sfx("magic", -6.0)
+			_play_sfx("water", -6.0)
 		1:
 			var diff := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
 			var dist := minf(diff.length(), 8.8)
@@ -1662,7 +2034,12 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 					ah.recalc_stats()
 					if ah.ai_controller != null and ah.hp > ah.max_hp * 0.40:
 						ah.ai_controller.call("set_rally", center, 5.0)
-			_play_sfx("ult", -4.0)
+			if arena:
+				for h in arena.get_all_heroes():
+					if h != self and h.alive and h.team == team:
+						h.daqiao_gate_pos = center
+						h.daqiao_gate_timer = 6.5
+			_play_sfx("water", -4.0)
 
 
 # === 召唤师技能、恢复与回城 ===
@@ -1674,7 +2051,7 @@ func cast_summoner_skill(target_pos: Vector3) -> bool:
 	cancel_recall()
 
 	var sk := SummonerSkillData.get_skill(summoner_id)
-	summoner_cd = float(sk["cd"])
+	summoner_cd = 0.0 if (arena and arena.get("training_no_cd") == true) else float(sk["cd"])
 	var dir := Vector3(target_pos.x - global_position.x, 0.0, target_pos.z - global_position.z)
 	if dir.length_squared() < 0.01:
 		dir = -transform.basis.z
@@ -1686,6 +2063,8 @@ func cast_summoner_skill(target_pos: Vector3) -> bool:
 			SkillVFX.spawn_burst_orb(arena, global_position, 0.9, Color(1.0, 0.90, 0.35), 0.28)
 			global_position = dest
 			SkillVFX.spawn_burst_orb(arena, global_position, 1.1, Color(1.0, 0.90, 0.35), 0.32)
+			if arena.has_method("_update_bushes_and_visibility"):
+				arena.call("_update_bushes_and_visibility")
 			_play_sfx("magic", -7.0)
 		"execute":
 			SkillVFX.spawn_ring(arena, global_position, 4.5, Color(0.95, 0.25, 0.20), 0.3)
@@ -1717,13 +2096,17 @@ func cast_summoner_skill(target_pos: Vector3) -> bool:
 						best = t
 						break
 			if best != null:
-				var dmg := (950.0 + float(level) * 90.0) if not best.is_hero() else (180.0 + float(level) * 35.0)
+				var mult := 1.25 if has_jungle_item() else 1.0
+				var dmg := ((950.0 + float(level) * 90.0) if not best.is_hero() else (180.0 + float(level) * 35.0)) * mult
 				best.take_damage(self, dmg, "true", false, "smite")
 				if not best.is_hero():
 					best.apply_stun(1.0)
 				else:
-					best.apply_slow(0.45, 2.0)
-				SkillVFX.spawn_pillar(arena, best.global_position, 0.8, 4.5, Color(1.0, 0.72, 0.20), 0.35)
+					best.apply_slow(0.50 if has_jungle_item() else 0.45, 2.0)
+					if has_jungle_item():
+						heal_speed_timer = maxf(heal_speed_timer, 2.0)
+						recalc_stats()
+				SkillVFX.spawn_pillar(arena, best.global_position, 0.8, 4.5, Color(0.45, 0.90, 1.0) if has_jungle_item() else Color(1.0, 0.72, 0.20), 0.35)
 				_play_sfx("heavy_hit", -6.0)
 		"purify":
 			cleanse_cc()
@@ -1744,7 +2127,7 @@ func cast_recovery() -> bool:
 	if not alive or recovery_cd > 0.0:
 		return false
 	cancel_recall()
-	recovery_cd = 30.0
+	recovery_cd = RECOVERY_DURATION
 	heal(max_hp * 0.16)
 	if resource_type == "mana":
 		mana = minf(max_mana, mana + max_mana * 0.18)
@@ -1760,7 +2143,7 @@ func start_recall() -> bool:
 	if arena and arena.has_method("is_in_fountain") and arena.is_in_fountain(self):
 		return false
 	is_recalling = true
-	recall_timer = 4.0
+	recall_timer = RECALL_DURATION
 	SkillVFX.spawn_ring(arena, global_position, 2.2, Color(0.35, 0.78, 1.0), 0.5)
 	_play_sfx("recall", -9.0)
 	return true
@@ -1780,6 +2163,7 @@ func _complete_recall() -> void:
 		if resource_type == "mana":
 			mana = max_mana
 		SkillVFX.spawn_ring(arena, global_position, 3.0, Color(0.35, 0.85, 1.0), 0.45)
+		fountain_speed_timer = 4.0
 		if ai_controller != null and ai_controller.has_method("on_recalled"):
 			ai_controller.call("on_recalled")
 
@@ -1830,6 +2214,7 @@ func on_hero_died(killer: Node3D) -> void:
 	huangzhong_passive_stacks = 0
 	ally_as_buff_timer = 0.0
 	heal_speed_timer = 0.0
+	fountain_speed_timer = 0.0
 	daqiao_speed_timer = 0.0
 	daqiao_aura_timer = 0.0
 	frenzy_timer = 0.0
@@ -1859,6 +2244,13 @@ func on_hero_died(killer: Node3D) -> void:
 	red_buff_timer = 0.0
 	tyrant_buff_timer = 0.0
 	overlord_buff_timer = 0.0
+	storm_dragon_timer = 0.0
+	support_aura_timer = 0.0
+	daqiao_gate_timer = 0.0
+	grievous_timer = 0.0
+	damage_reduction_timer = 0.0
+	damage_reduction_pct = 0.0
+	wolf_rush_timer = 0.0
 	shield = 0.0
 	shield_timer = 0.0
 	if _shield_bubble:
@@ -1872,6 +2264,8 @@ func on_hero_died(killer: Node3D) -> void:
 	respawn_timer = clampf(6.0 + float(level) * 1.1 + match_min * 0.7, 6.0, 26.0)
 	if arena and arena.get("is_1v1") == true:
 		respawn_timer = clampf(5.0 + float(level) * 0.8, 5.0, 15.0)
+	if arena and arena.get("is_training") == true:
+		respawn_timer = 2.0
 
 	# 奖励击杀者与助攻者
 	var now := Time.get_ticks_msec() * 0.001
@@ -1898,9 +2292,15 @@ func on_hero_died(killer: Node3D) -> void:
 func respawn_at_fountain() -> void:
 	alive = true
 	visible = true
-	if arena and arena.has_method("get_fountain_pos"):
+	recent_damage_log.clear()
+	if arena and arena.get("is_training") == true and not is_player:
+		global_position = Vector3(6.0, 0.0, -6.0)
+	elif arena and arena.has_method("get_fountain_pos"):
 		global_position = arena.get_fountain_pos(team) + Vector3(randf_range(-2.2, 2.2), 0.0, randf_range(-2.2, 2.2))
+	if arena and arena.has_method("_update_bushes_and_visibility"):
+		arena.call("_update_bushes_and_visibility")
 	omen_debuff_timer = 0.0
+	fountain_speed_timer = 4.0
 	recalc_stats()
 	hp = max_hp
 	if resource_type == "mana":

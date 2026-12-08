@@ -1,5 +1,7 @@
 extends Node
 
+const ArcanaData := preload("res://scripts/data/ArcanaData.gd")
+
 const TEAM_BLUE := 0
 const TEAM_RED := 1
 const TEAM_NEUTRAL := 2
@@ -68,12 +70,29 @@ const AI_DIFFICULTIES: Dictionary = {
 
 var selected_hero_id: String = "liubei"
 var selected_summoner_id: String = "flash"
-var selected_mode: String = "5v5" # "5v5" or "1v1"
+var selected_mode: String = "5v5" # "5v5", "1v1", "training"
+var selected_lane: String = "AUTO" # "AUTO", "TOP", "JUNGLE", "MID", "BOT", "SUP"
 var ai_difficulty: String = "normal" # "easy", "normal", "hard", "master"
 var auto_level_skills: bool = true
 var audio_enabled: bool = true
 var bgm_enabled: bool = true
 var camera_lock_default: bool = true
+var target_priority: String = "lowest_pct" # "nearest", "lowest_hp", "lowest_pct"
+var cast_mode: String = "release" # "release", "quick"
+var auto_attack_enabled: bool = true
+var show_fog_of_war: bool = true
+var camera_shake_enabled: bool = true
+var hero_portrait_lock_enabled: bool = true
+
+var custom_builds: Dictionary = {}
+var arcana_pages: Dictionary = {}
+var rank_stars: int = 0
+var hero_stats: Dictionary = {}
+var achievements: Dictionary = {}
+var lifetime_towers: int = 0
+var lifetime_mvps: int = 0
+var won_heroes: Array[String] = []
+var pending_match_config: Dictionary = {}
 
 var last_match_result: Dictionary = {}
 var match_history: Array[Dictionary] = []
@@ -87,13 +106,82 @@ func _ready() -> void:
 	_init_theme()
 
 
+func is_training_mode() -> bool:
+	return selected_mode == "training"
+
+
+func get_hero_build(hero_id: String) -> Array[String]:
+	var custom: Variant = custom_builds.get(hero_id, null)
+	if custom is Array and (custom as Array).size() > 0:
+		var out: Array[String] = []
+		for raw_id in (custom as Array):
+			var sid := String(raw_id)
+			if not ItemData.get_item(sid).is_empty():
+				out.append(sid)
+		if out.size() > 0:
+			return out
+	var out_def: Array[String] = []
+	for raw_id in HeroData.get_hero(hero_id).get("recommended_items", []):
+		out_def.append(String(raw_id))
+	return out_def
+
+
+func set_hero_build(hero_id: String, items: Array[String]) -> void:
+	custom_builds[hero_id] = items.duplicate()
+	save_data()
+
+
+func reset_hero_build(hero_id: String) -> void:
+	custom_builds.erase(hero_id)
+	save_data()
+
+
+func get_hero_arcana(hero_id: String) -> Dictionary:
+	var saved: Variant = arcana_pages.get(hero_id, null)
+	if saved is Dictionary:
+		var sd := saved as Dictionary
+		if sd.has("red") and sd.has("blue") and sd.has("green"):
+			return sd.duplicate()
+	var preset_id := ArcanaData.default_preset_for_hero(hero_id)
+	var preset := ArcanaData.get_preset(preset_id)
+	return {"red": preset["red"], "blue": preset["blue"], "green": preset["green"]}
+
+
+func set_hero_arcana(hero_id: String, red_id: String, blue_id: String, green_id: String) -> void:
+	arcana_pages[hero_id] = {"red": red_id, "blue": blue_id, "green": green_id}
+	save_data()
+
+
+func apply_arcana_preset(hero_id: String, preset_id: String) -> Dictionary:
+	var preset := ArcanaData.get_preset(preset_id)
+	var page := {"red": preset["red"], "blue": preset["blue"], "green": preset["green"]}
+	arcana_pages[hero_id] = page
+	save_data()
+	return page
+
+
 func save_data() -> void:
 	var payload: Dictionary = {
 		"ai_difficulty": ai_difficulty,
+		"selected_lane": selected_lane,
 		"auto_level_skills": auto_level_skills,
 		"audio_enabled": audio_enabled,
 		"bgm_enabled": bgm_enabled,
 		"camera_lock_default": camera_lock_default,
+		"target_priority": target_priority,
+		"cast_mode": cast_mode,
+		"auto_attack_enabled": auto_attack_enabled,
+		"show_fog_of_war": show_fog_of_war,
+		"camera_shake_enabled": camera_shake_enabled,
+		"hero_portrait_lock_enabled": hero_portrait_lock_enabled,
+		"custom_builds": custom_builds,
+		"arcana_pages": arcana_pages,
+		"rank_stars": rank_stars,
+		"hero_stats": hero_stats,
+		"achievements": achievements,
+		"lifetime_towers": lifetime_towers,
+		"lifetime_mvps": lifetime_mvps,
+		"won_heroes": won_heroes,
 		"match_history": match_history,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -113,10 +201,35 @@ func load_data() -> void:
 	var d: Dictionary = parsed
 	var saved_diff: String = String(d.get("ai_difficulty", "normal"))
 	ai_difficulty = saved_diff if AI_DIFFICULTIES.has(saved_diff) else "normal"
+	var saved_lane := String(d.get("selected_lane", "AUTO"))
+	selected_lane = saved_lane if ["AUTO", "TOP", "JUNGLE", "MID", "BOT", "SUP"].has(saved_lane) else "AUTO"
 	auto_level_skills = bool(d.get("auto_level_skills", true))
 	audio_enabled = bool(d.get("audio_enabled", true))
 	bgm_enabled = bool(d.get("bgm_enabled", true))
 	camera_lock_default = bool(d.get("camera_lock_default", true))
+	var tp := String(d.get("target_priority", "lowest_pct"))
+	target_priority = tp if ["nearest", "lowest_hp", "lowest_pct"].has(tp) else "lowest_pct"
+	var cm := String(d.get("cast_mode", "release"))
+	cast_mode = cm if ["release", "quick"].has(cm) else "release"
+	auto_attack_enabled = bool(d.get("auto_attack_enabled", true))
+	show_fog_of_war = bool(d.get("show_fog_of_war", true))
+	camera_shake_enabled = bool(d.get("camera_shake_enabled", true))
+	hero_portrait_lock_enabled = bool(d.get("hero_portrait_lock_enabled", true))
+	if d.get("custom_builds") is Dictionary:
+		custom_builds = (d["custom_builds"] as Dictionary).duplicate(true)
+	if d.get("arcana_pages") is Dictionary:
+		arcana_pages = (d["arcana_pages"] as Dictionary).duplicate(true)
+	rank_stars = maxi(0, int(d.get("rank_stars", 0)))
+	if d.get("hero_stats") is Dictionary:
+		hero_stats = (d["hero_stats"] as Dictionary).duplicate(true)
+	if d.get("achievements") is Dictionary:
+		achievements = (d["achievements"] as Dictionary).duplicate(true)
+	lifetime_towers = maxi(0, int(d.get("lifetime_towers", 0)))
+	lifetime_mvps = maxi(0, int(d.get("lifetime_mvps", 0)))
+	won_heroes.clear()
+	if d.get("won_heroes") is Array:
+		for wh in (d["won_heroes"] as Array):
+			won_heroes.append(String(wh))
 	var raw_hist: Variant = d.get("match_history", [])
 	if raw_hist is Array:
 		match_history.clear()
@@ -126,11 +239,71 @@ func load_data() -> void:
 
 
 func record_match(entry: Dictionary) -> void:
+	var mode_id := String(entry.get("mode_id", ""))
+	var is_train := mode_id == "training" or String(entry.get("mode", "")).begins_with("训练营")
+	var is_5v5 := mode_id == "5v5" or String(entry.get("mode", "")).contains("5v5")
+	if not is_train:
+		var won := bool(entry.get("won", false))
+		var hid := String(entry.get("hero_id", "liubei"))
+		var is_player_mvp := bool(entry.get("player_is_mvp", false))
+		var diff_id := String(entry.get("difficulty", ai_difficulty))
+		var prev_rank := ArcanaData.get_rank_info(rank_stars)
+		var star_delta := 0
+		if won:
+			star_delta = 1
+			if is_player_mvp or diff_id == "hard" or diff_id == "master":
+				star_delta += 1
+		elif rank_stars >= 6 and not is_player_mvp:
+			star_delta = -1
+		rank_stars = maxi(0, rank_stars + star_delta)
+		var new_rank := ArcanaData.get_rank_info(rank_stars)
+		entry["star_delta"] = star_delta
+		entry["rank_label"] = new_rank["label"]
+		if new_rank["tier_idx"] > prev_rank["tier_idx"]:
+			entry["rank_up"] = new_rank["name"]
+
+		var hs: Dictionary = hero_stats.get(hid, {"games": 0, "wins": 0, "kills": 0, "deaths": 0, "assists": 0, "mvps": 0, "mastery": 0, "best_score": 0.0})
+		hs["games"] = int(hs.get("games", 0)) + 1
+		if won:
+			hs["wins"] = int(hs.get("wins", 0)) + 1
+			if not won_heroes.has(hid):
+				won_heroes.append(hid)
+		hs["kills"] = int(hs.get("kills", 0)) + int(entry.get("kills", 0))
+		hs["deaths"] = int(hs.get("deaths", 0)) + int(entry.get("deaths", 0))
+		hs["assists"] = int(hs.get("assists", 0)) + int(entry.get("assists", 0))
+		if is_player_mvp:
+			hs["mvps"] = int(hs.get("mvps", 0)) + 1
+			lifetime_mvps += 1
+		var p_score := float(entry.get("player_score", 0.0))
+		hs["best_score"] = maxf(float(hs.get("best_score", 0.0)), p_score)
+		var mastery_gain := (65 if won else 28) + (25 if is_player_mvp else 0) + int(entry.get("kills", 0)) * 3
+		hs["mastery"] = int(hs.get("mastery", 0)) + mastery_gain
+		hero_stats[hid] = hs
+		lifetime_towers += int(entry.get("towers", 0))
+
+		var unlocked: Array[String] = []
+		var checks := {
+			"first_win": won,
+			"mvp_3": lifetime_mvps >= 3,
+			"triple_kill": int(entry.get("max_multi_kill", 0)) >= 3,
+			"penta_kill": int(entry.get("max_multi_kill", 0)) >= 5,
+			"zero_death": won and is_5v5 and int(entry.get("deaths", 1)) == 0,
+			"tower_20": lifetime_towers >= 20,
+			"master_win": won and is_5v5 and diff_id == "master",
+			"all_hero_win": won_heroes.size() >= 4,
+		}
+		for ach in ArcanaData.ACHIEVEMENTS:
+			var aid: String = ach["id"]
+			if not achievements.has(aid) and bool(checks.get(aid, false)):
+				achievements[aid] = Time.get_date_string_from_system()
+				unlocked.append(String(ach["name"]))
+		entry["new_achievements"] = unlocked
+
+		match_history.push_front(entry)
+		while match_history.size() > 20:
+			match_history.pop_back()
+		save_data()
 	last_match_result = entry
-	match_history.push_front(entry)
-	while match_history.size() > 20:
-		match_history.pop_back()
-	save_data()
 
 
 func clear_match_history() -> void:

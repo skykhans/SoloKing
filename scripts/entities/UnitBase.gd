@@ -32,6 +32,7 @@ var crit_chance: float = 0.0
 var crit_dmg: float = 1.75
 var cdr: float = 0.0
 var armor_pen: float = 0.0
+var armor_pen_pct: float = 0.0
 var magic_pen: float = 0.0
 var magic_pen_pct: float = 0.0
 var life_steal: float = 0.0
@@ -46,8 +47,15 @@ var slow_timer: float = 0.0
 var slow_pct: float = 0.0
 var unstoppable_timer: float = 0.0
 var invulnerable_timer: float = 0.0
+var grievous_timer: float = 0.0
+var damage_reduction_timer: float = 0.0
+var damage_reduction_pct: float = 0.0
+var wolf_rush_timer: float = 0.0
 var attack_cooldown: float = 0.0
 var omen_debuff_timer: float = 0.0
+var move_velocity: Vector3 = Vector3.ZERO
+var damage_taken: float = 0.0
+var recent_damage_log: Array[Dictionary] = []
 
 # 位移/击退
 var knockback_vel: Vector3 = Vector3.ZERO
@@ -128,6 +136,8 @@ func get_effective_move_speed() -> float:
 	var mult := 1.0
 	if slow_timer > 0.0:
 		mult *= maxf(0.2, 1.0 - slow_pct)
+	if wolf_rush_timer > 0.0:
+		mult *= 1.45
 	return move_speed * mult
 
 
@@ -149,6 +159,8 @@ func _process_status(dt: float) -> void:
 
 	if stun_timer > 0.0:
 		stun_timer = maxf(0.0, stun_timer - dt)
+		if is_stunned():
+			move_velocity = Vector3.ZERO
 	if slow_timer > 0.0:
 		slow_timer = maxf(0.0, slow_timer - dt)
 		if slow_timer <= 0.0:
@@ -157,6 +169,14 @@ func _process_status(dt: float) -> void:
 		unstoppable_timer = maxf(0.0, unstoppable_timer - dt)
 	if invulnerable_timer > 0.0:
 		invulnerable_timer = maxf(0.0, invulnerable_timer - dt)
+	if grievous_timer > 0.0:
+		grievous_timer = maxf(0.0, grievous_timer - dt)
+	if damage_reduction_timer > 0.0:
+		damage_reduction_timer = maxf(0.0, damage_reduction_timer - dt)
+		if damage_reduction_timer <= 0.0:
+			damage_reduction_pct = 0.0
+	if wolf_rush_timer > 0.0:
+		wolf_rush_timer = maxf(0.0, wolf_rush_timer - dt)
 	if omen_debuff_timer > 0.0:
 		omen_debuff_timer = maxf(0.0, omen_debuff_timer - dt)
 		if omen_debuff_timer <= 0.0 and has_method("recalc_stats"):
@@ -273,10 +293,12 @@ func move_in_dir(dir: Vector3, dt: float, speed_override: float = -1.0) -> void:
 	var flat := Vector3(dir.x, 0.0, dir.z)
 	if flat.length_squared() < 0.0001:
 		walk_speed_norm = 0.0
+		move_velocity = Vector3.ZERO
 		return
 	var n := flat.normalized()
 	var spd := speed_override if speed_override >= 0.0 else get_effective_move_speed()
 	walk_speed_norm = clampf(spd / maxf(1.0, move_speed), 0.0, 1.5)
+	move_velocity = n * spd
 	face_dir(n)
 	translate_planar(n * spd * dt)
 
@@ -352,8 +374,9 @@ func cleanse_cc() -> void:
 func heal(amount: float, show_text: bool = true) -> float:
 	if not alive or amount <= 0.0:
 		return 0.0
+	var eff := amount * (0.55 if grievous_timer > 0.0 else 1.0)
 	var old := hp
-	hp = minf(max_hp, hp + amount)
+	hp = minf(max_hp, hp + eff)
 	var healed := hp - old
 	if show_text and healed >= 15.0 and arena and arena.has_method("spawn_floating_text"):
 		arena.spawn_floating_text(global_position + Vector3(0, 2.2, 0), "+%d" % int(round(healed)), Color(0.35, 0.95, 0.45))
@@ -375,6 +398,12 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 		if src_unit.has_method("has_item_passive") and src_unit.has_item_passive("breaker"):
 			if hp < max_hp * 0.5:
 				raw_amount *= 1.30
+		# 打野刀对野怪额外+40%伤害
+		if unit_type == "monster" and src_unit.has_method("has_jungle_item") and src_unit.call("has_jungle_item"):
+			raw_amount *= 1.40
+		# 重伤装备：降低目标45%生命回复3秒
+		if not is_structure() and src_unit.has_method("has_item_passive") and src_unit.has_item_passive("grievous"):
+			grievous_timer = maxf(grievous_timer, 3.0)
 		# 狂暴召唤师技能+10%伤害
 		if src_unit.has_method("is_frenzy_active") and src_unit.is_frenzy_active():
 			raw_amount *= 1.10
@@ -385,9 +414,11 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 	var final_dmg := raw_amount
 	if dmg_type == "physical":
 		var pen := 0.0
+		var pen_pct := 0.0
 		if source != null and is_instance_valid(source) and source is UnitBase:
 			pen = (source as UnitBase).armor_pen
-		var eff_armor := maxf(0.0, armor - pen)
+			pen_pct = (source as UnitBase).armor_pen_pct
+		var eff_armor := maxf(0.0, armor * (1.0 - pen_pct) - pen)
 		final_dmg = raw_amount * (600.0 / (600.0 + eff_armor))
 	elif dmg_type == "magic":
 		var pen := 0.0
@@ -397,6 +428,9 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 			pen_pct = (source as UnitBase).magic_pen_pct
 		var eff_mr := maxf(0.0, mr * (1.0 - pen_pct) - pen)
 		final_dmg = raw_amount * (600.0 / (600.0 + eff_mr))
+
+	if damage_reduction_timer > 0.0 and damage_reduction_pct > 0.0:
+		final_dmg *= maxf(0.15, 1.0 - damage_reduction_pct)
 
 	# 暴露草丛攻击者视野
 	if source != null and is_instance_valid(source) and source is UnitBase:
@@ -415,6 +449,25 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 
 	var effective_hp_dmg := clampf(final_dmg, 0.0, maxf(0.0, hp_before))
 	_last_effective_damage = effective_hp_dmg + absorbed
+	damage_taken += _last_effective_damage
+	if is_hero():
+		var src_name := "未知伤害"
+		var src_hid := ""
+		if source != null and is_instance_valid(source) and source is UnitBase:
+			var su := source as UnitBase
+			src_name = su.unit_name
+			if su.is_hero():
+				src_hid = String(su.get("hero_id"))
+		recent_damage_log.append({
+			"time": now,
+			"name": src_name,
+			"hero_id": src_hid,
+			"dmg_type": dmg_type,
+			"tag": tag,
+			"amount": _last_effective_damage,
+		})
+		while recent_damage_log.size() > 36 or (not recent_damage_log.is_empty() and now - float(recent_damage_log[0]["time"]) > 12.0):
+			recent_damage_log.pop_front()
 	hp -= final_dmg
 	damaged.emit(source, final_dmg + absorbed, dmg_type, is_crit)
 
@@ -468,8 +521,10 @@ func is_visible_to(viewer_team: int) -> bool:
 		return false
 	if team == viewer_team or is_structure():
 		return true
-	if not is_in_bush or revealed_timer > 0.0:
-		return true
-	if arena and arena.has_method("has_ally_vision_in_bush"):
-		return arena.has_ally_vision_in_bush(viewer_team, current_bush_idx, global_position)
-	return false
+	if is_in_bush and revealed_timer <= 0.0:
+		if arena and arena.has_method("has_ally_vision_in_bush"):
+			return arena.has_ally_vision_in_bush(viewer_team, current_bush_idx, global_position)
+		return false
+	if GameState.show_fog_of_war and revealed_timer <= 0.0 and unit_type != "monster" and arena and arena.has_method("has_team_vision"):
+		return arena.has_team_vision(viewer_team, global_position)
+	return true

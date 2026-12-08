@@ -3,6 +3,20 @@ extends Node3D
 
 static var _orb_mesh: SphereMesh = null
 static var _bolt_mesh: BoxMesh = null
+static var _spear_mesh: CylinderMesh = null
+static var _spear_ring_mesh: TorusMesh = null
+static var _disc_mesh: CylinderMesh = null
+static var _mat_cache: Dictionary = {}
+
+
+static func _get_proj_mat(col: Color, roughness: float, metallic: float, emission: float, alpha: float = 1.0) -> StandardMaterial3D:
+	var key := "%s|%.2f|%.2f|%.2f|%.2f" % [col.to_html(true), roughness, metallic, emission, alpha]
+	var cached: Variant = _mat_cache.get(key)
+	if cached is StandardMaterial3D:
+		return cached as StandardMaterial3D
+	var mat := HeroMeshFactory.make_mat(col, roughness, metallic, emission, alpha)
+	_mat_cache[key] = mat
+	return mat
 
 var arena: Node3D = null
 var owner_unit: UnitBase = null
@@ -84,25 +98,28 @@ func setup_spear_plant(p_arena: Node3D, p_owner: UnitBase, pos: Vector3) -> void
 	lifetime = 10.0
 	global_position = Vector3(pos.x, 0.0, pos.z)
 
+	if _spear_mesh == null:
+		_spear_mesh = CylinderMesh.new()
+		_spear_mesh.top_radius = 0.05
+		_spear_mesh.bottom_radius = 0.12
+		_spear_mesh.height = 2.4
+	if _spear_ring_mesh == null:
+		_spear_ring_mesh = TorusMesh.new()
+		_spear_ring_mesh.inner_radius = 0.72
+		_spear_ring_mesh.outer_radius = 0.84
+
 	var mi := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.05
-	cyl.bottom_radius = 0.12
-	cyl.height = 2.4
-	mi.mesh = cyl
-	mi.material_override = HeroMeshFactory.make_mat(Color(0.45, 0.95, 1.0), 0.15, 0.5, 1.8)
+	mi.mesh = _spear_mesh
+	mi.material_override = _get_proj_mat(Color(0.45, 0.95, 1.0), 0.15, 0.5, 1.8)
 	mi.position = Vector3(0.0, 1.1, 0.0)
 	mi.rotation_degrees = Vector3(12, 0, 0)
 	add_child(mi)
 	_visual = mi
 
 	var ring := MeshInstance3D.new()
-	var t := TorusMesh.new()
-	t.inner_radius = 0.72
-	t.outer_radius = 0.84
-	ring.mesh = t
+	ring.mesh = _spear_ring_mesh
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.material_override = HeroMeshFactory.make_mat(Color(0.45, 0.95, 1.0, 0.7), 0.2, 0.0, 1.4, 0.7)
+	ring.material_override = _get_proj_mat(Color(0.45, 0.95, 1.0, 0.7), 0.2, 0.0, 1.4, 0.7)
 	ring.position.y = 0.08
 	add_child(ring)
 
@@ -119,14 +136,16 @@ func setup_delayed_aoe(p_arena: Node3D, p_owner: UnitBase, pos: Vector3, delay: 
 	tag = p_tag
 	global_position = Vector3(pos.x, 0.0, pos.z)
 
+	if _disc_mesh == null:
+		_disc_mesh = CylinderMesh.new()
+		_disc_mesh.top_radius = 1.0
+		_disc_mesh.bottom_radius = 1.0
+		_disc_mesh.height = 0.08
 	var disc := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = radius
-	cm.bottom_radius = radius
-	cm.height = 0.08
-	disc.mesh = cm
+	disc.mesh = _disc_mesh
+	disc.scale = Vector3(radius, 1.0, radius)
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	disc.material_override = HeroMeshFactory.make_mat(col, 0.2, 0.0, 1.4, 0.36)
+	disc.material_override = _get_proj_mat(col, 0.2, 0.0, 1.4, 0.36)
 	disc.position.y = 0.08
 	add_child(disc)
 	_visual = disc
@@ -143,7 +162,7 @@ func _build_orb_visual(col: Color, radius: float) -> void:
 	mi.mesh = _orb_mesh
 	mi.scale = Vector3.ONE * radius
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.material_override = HeroMeshFactory.make_mat(col, 0.15, 0.2, 2.0)
+	mi.material_override = _get_proj_mat(col, 0.15, 0.2, 2.0)
 	add_child(mi)
 	_visual = mi
 
@@ -156,7 +175,7 @@ func _build_bolt_visual(col: Color, box_size: Vector3) -> void:
 	mi.mesh = _bolt_mesh
 	mi.scale = box_size
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.material_override = HeroMeshFactory.make_mat(col, 0.15, 0.3, 1.9)
+	mi.material_override = _get_proj_mat(col, 0.15, 0.3, 1.9)
 	mi.rotation.y = atan2(-dir.x, -dir.z)
 	add_child(mi)
 	_visual = mi

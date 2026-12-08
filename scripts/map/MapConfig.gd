@@ -10,6 +10,12 @@ static func mirror_xz(v: Vector3) -> Vector3:
 static func get_config(mode: String) -> Dictionary:
 	if mode == "1v1":
 		return _build_1v1()
+	if mode == "training":
+		var cfg := _build_5v5()
+		cfg["mode"] = "training"
+		cfg["title"] = "训练营 · 墨家演武场"
+		cfg["passive_gold_per_sec"] = 6.0
+		return cfg
 	return _build_5v5()
 
 
@@ -152,6 +158,7 @@ static func _build_5v5() -> Dictionary:
 		},
 		"towers": towers,
 		"heal_relics": heal_relics,
+		"portals": [Vector3(-44.0, 0.0, -44.0), Vector3(44.0, 0.0, 44.0)],
 		"bushes": bushes,
 		"obstacles": obstacles,
 		"jungle_camps": jungle_camps,
@@ -214,6 +221,7 @@ static func _build_1v1() -> Dictionary:
 		},
 		"towers": towers,
 		"heal_relics": heal_relics,
+		"portals": [Vector3(-44.0, 0.0, -44.0), Vector3(44.0, 0.0, 44.0)],
 		"bushes": bushes,
 		"obstacles": obstacles,
 		"jungle_camps": [
