@@ -30,9 +30,12 @@ var plant_spear_on_end: bool = false
 var delay_timer: float = 0.0
 var lifetime: float = 12.0
 var splash_radius: float = 0.0
+var splash_ratio: float = 0.75
 var splash_color: Color = Color(1.0, 0.56, 0.18)
 
 var hit_units: Dictionary = {}
+var shared_hit_counts: Dictionary = {}
+var multi_hit_falloff: float = 1.0
 var _visual: MeshInstance3D = null
 var _callback_hit: Callable = Callable()
 
@@ -291,9 +294,14 @@ func _apply_hit(target: UnitBase) -> void:
 	if target == null or not is_instance_valid(target) or not target.alive:
 		return
 	var actual_dmg := damage
+	if multi_hit_falloff < 0.999:
+		var prev_hits := int(shared_hit_counts.get(target, 0))
+		shared_hit_counts[target] = prev_hits + 1
+		if prev_hits > 0:
+			actual_dmg *= multi_hit_falloff
 	if tag == "zhuge_ult":
 		var missing_hp: float = maxf(0.0, target.max_hp - target.hp)
-		actual_dmg += missing_hp * 0.30
+		actual_dmg += missing_hp * 0.26
 		if not target.is_hero():
 			actual_dmg *= 0.6
 
@@ -315,7 +323,7 @@ func _apply_hit(target: UnitBase) -> void:
 		var others: Array = arena.get_units_in_radius(target.global_position, splash_radius, team, true, false)
 		for o in others:
 			if o != target and is_instance_valid(o) and o.alive:
-				o.take_damage(safe_owner, actual_dmg * 0.75, dmg_type, is_crit, tag + "_splash")
+				o.take_damage(safe_owner, actual_dmg * splash_ratio, dmg_type, is_crit, tag + "_splash")
 
 	if safe_owner != null and safe_owner.has_method("on_projectile_landed"):
 		safe_owner.call("on_projectile_landed", target, tag, was_alive and not target.alive)

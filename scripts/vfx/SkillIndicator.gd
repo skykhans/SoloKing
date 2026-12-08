@@ -24,6 +24,7 @@ func _ready() -> void:
 	t.rings = 40
 	t.ring_segments = 4
 	_range_ring.mesh = t
+	_range_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_range_ring.material_override = _range_mat
 	_range_ring.position.y = 0.08
 	add_child(_range_ring)
@@ -32,6 +33,7 @@ func _ready() -> void:
 	var ab := BoxMesh.new()
 	ab.size = Vector3(1.0, 0.04, 1.0)
 	_arrow_body.mesh = ab
+	_arrow_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_arrow_body.material_override = _fill_mat
 	add_child(_arrow_body)
 
@@ -39,6 +41,7 @@ func _ready() -> void:
 	var ah := BoxMesh.new()
 	ah.size = Vector3(1.5, 0.05, 0.8)
 	_arrow_head.mesh = ah
+	_arrow_head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_arrow_head.material_override = _fill_mat
 	add_child(_arrow_head)
 
@@ -49,6 +52,7 @@ func _ready() -> void:
 	cm.height = 0.06
 	cm.radial_segments = 28
 	_circle_area.mesh = cm
+	_circle_area.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_circle_area.material_override = _fill_mat
 	add_child(_circle_area)
 
@@ -56,11 +60,13 @@ func _ready() -> void:
 	var c1 := BoxMesh.new()
 	c1.size = Vector3(0.25, 0.05, 1.0)
 	_cone_left.mesh = c1
+	_cone_left.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_cone_left.material_override = _fill_mat
 	add_child(_cone_left)
 
 	_cone_right = MeshInstance3D.new()
 	_cone_right.mesh = c1
+	_cone_right.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_cone_right.material_override = _fill_mat
 	add_child(_cone_right)
 
@@ -122,8 +128,8 @@ func show_indicator(origin: Vector3, target_world: Vector3, indicator_type: Stri
 			_arrow_body.scale = Vector3(0.35, 1.0, skill_range)
 			_arrow_body.position = dir * (skill_range * 0.5) + Vector3(0.0, 0.09, 0.0)
 			_arrow_body.rotation.y = yaw
-			var dl := dir.rotated(Vector3.UP, 0.32)
-			var dr := dir.rotated(Vector3.UP, -0.32)
+			var dl := dir.rotated(Vector3.UP, 0.25)
+			var dr := dir.rotated(Vector3.UP, -0.25)
 			_cone_left.scale = Vector3(1.0, 1.0, skill_range)
 			_cone_left.position = dl * (skill_range * 0.5) + Vector3(0.0, 0.09, 0.0)
 			_cone_left.rotation.y = atan2(-dl.x, -dl.z)

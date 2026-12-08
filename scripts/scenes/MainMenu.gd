@@ -108,13 +108,15 @@ func _build_header(parent: Control) -> void:
 			_select_option(_mode_btns, id)
 		)
 
-	var difficulties := _add_toolbar(row, "AI 难度")
-	for difficulty in [["normal", "标准演武"], ["hard", "宗师挑战"]]:
-		var id: String = difficulty[0]
-		var button := _add_choice(difficulties, difficulty[1])
+	var difficulties := _add_toolbar(row, "电脑难度")
+	for id in GameState.AI_DIFFICULTY_ORDER:
+		var cfg := GameState.get_ai_difficulty_config(id)
+		var button := _add_choice(difficulties, String(cfg["short"]))
+		button.tooltip_text = "%s\n%s" % [cfg["name"], cfg["desc"]]
 		_diff_btns[id] = button
 		button.pressed.connect(func():
 			GameState.ai_difficulty = id
+			GameState.save_data()
 			_select_option(_diff_btns, id)
 		)
 
@@ -192,7 +194,7 @@ func _build_roster(parent: Control) -> void:
 func _build_stage(parent: Control) -> void:
 	var stage := Panel.new()
 	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage.add_theme_stylebox_override("panel", _style(Color(0.05, 0.085, 0.076, 0.92), EDGE))
+	stage.add_theme_stylebox_override("panel", _style(Color(0.05, 0.085, 0.076, 0.92), 0))
 	stage.clip_contents = true
 	parent.add_child(stage)
 
@@ -204,9 +206,6 @@ func _build_stage(parent: Control) -> void:
 	_hero_art.anchor_left = 0.48
 	_hero_art.anchor_right = 1.0
 	_hero_art.anchor_bottom = 1.0
-	_hero_art.offset_right = -1.0
-	_hero_art.offset_top = 1.0
-	_hero_art.offset_bottom = -1.0
 
 	var blend := GradientTexture2D.new()
 	blend.gradient = Gradient.new()
@@ -342,9 +341,9 @@ func _build_loadout(parent: Control) -> void:
 	start.add_theme_color_override("font_color", INK)
 	start.add_theme_color_override("font_hover_color", INK)
 	start.add_theme_color_override("font_pressed_color", INK)
-	start.add_theme_stylebox_override("normal", _style(GOLD, Color("e6ca8d")))
-	start.add_theme_stylebox_override("hover", _style(Color("e6c58d"), Color("ffdfa1")))
-	start.add_theme_stylebox_override("pressed", _style(Color("b9945b"), GOLD))
+	start.add_theme_stylebox_override("normal", _style(GOLD, 6))
+	start.add_theme_stylebox_override("hover", _style(Color("e6c58d"), 6))
+	start.add_theme_stylebox_override("pressed", _style(Color("b9945b"), 6))
 	start.pressed.connect(_on_start_battle)
 	loadout.add_child(start)
 
@@ -391,7 +390,7 @@ func _add_skill_card(title: String, description: String, accent: Color) -> void:
 func _add_panel(parent: Control, width: int, fill: Color, padding: int = 14) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size.x = width
-	var style := _style(fill, EDGE)
+	var style := _style(fill)
 	style.set_content_margin_all(padding)
 	panel.add_theme_stylebox_override("panel", style)
 	parent.add_child(panel)
@@ -407,7 +406,7 @@ func _add_choice(parent: Control, text: String) -> Button:
 	button.custom_minimum_size.y = 33
 	button.add_theme_font_size_override("font_size", 13)
 	button.toggle_mode = true
-	button.add_theme_stylebox_override("pressed", _style(Color("473a28"), GOLD))
+	button.add_theme_stylebox_override("pressed", _style(Color("473a28"), 6))
 	button.pressed.connect(func(): AudioSynth.play("ui_click"))
 	parent.add_child(button)
 	return button
@@ -435,12 +434,12 @@ func _add_rule(parent: Control) -> void:
 	parent.add_child(line)
 
 
-func _style(fill: Color, border: Color) -> StyleBoxFlat:
+func _style(fill: Color, corner_radius: int = 10) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = fill
-	style.border_color = border
-	style.set_border_width_all(1)
+	style.set_corner_radius_all(corner_radius)
 	return style
+
 
 func _on_start_battle() -> void:
 	AudioSynth.play("gong", -5.0)
@@ -455,7 +454,9 @@ func _build_modals() -> void:
 	_history_panel.offset_top = -220
 	_history_panel.offset_bottom = 220
 	_history_panel.visible = false
-	_history_panel.add_theme_stylebox_override("panel", _style(Color(0.05, 0.08, 0.08, 0.97), GOLD))
+	var modal_style := _style(Color(0.05, 0.08, 0.08, 0.97))
+	modal_style.set_content_margin_all(14)
+	_history_panel.add_theme_stylebox_override("panel", modal_style)
 	add_child(_history_panel)
 
 	var hvb := VBoxContainer.new()
@@ -492,7 +493,7 @@ func _build_modals() -> void:
 	_settings_panel.offset_top = -170
 	_settings_panel.offset_bottom = 170
 	_settings_panel.visible = false
-	_settings_panel.add_theme_stylebox_override("panel", _style(Color(0.05, 0.08, 0.08, 0.97), GOLD))
+	_settings_panel.add_theme_stylebox_override("panel", modal_style)
 	add_child(_settings_panel)
 
 	var svb := VBoxContainer.new()

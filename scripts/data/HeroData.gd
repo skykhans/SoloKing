@@ -229,7 +229,7 @@ const HEROES: Dictionary = {
 			"max_mana": 560.0, "mana_growth": 48.0,
 			"hp_regen": 8.5, "mana_regen": 7.5,
 			"ad": 146.0, "ad_growth": 9.5,
-			"ap": 60.0, "ap_growth": 18.0,
+			"ap": 60.0, "ap_growth": 15.0,
 			"armor": 84.0, "armor_growth": 14.0,
 			"mr": 58.0, "mr_growth": 8.0,
 			"attack_speed": 0.95, "as_growth": 0.02,
@@ -260,7 +260,7 @@ const HEROES: Dictionary = {
 				"key": "R", "name": "元气弹", "short": "元气弹",
 				"cd": [32.0, 28.0, 24.0], "cost": 100.0, "range": 12.5,
 				"indicator": "lock", "radius": 2.0,
-				"desc": "锁定一名敌方英雄蓄力1.5秒后发射追踪元气弹，附带目标已损生命值30%的法术斩杀伤害！若成功击败目标，立即触发5颗法球并返还80%冷却！"
+				"desc": "锁定一名敌方英雄蓄力1.25秒后发射追踪元气弹，附带目标已损生命值26%的法术斩杀伤害！若成功击败目标，立即触发5颗法球并返还80%冷却！"
 			},
 		]
 	},

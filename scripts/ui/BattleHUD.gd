@@ -2,6 +2,7 @@ class_name BattleHUD
 extends CanvasLayer
 
 const MatchResultPanel := preload("res://scripts/ui/MatchResultPanel.gd")
+const BattleIcons := preload("res://scripts/ui/BattleIcons.gd")
 
 signal skill_pressed(slot: int)
 signal skill_released(slot: int)
@@ -49,6 +50,7 @@ var _kill_feed_box: VBoxContainer
 var _hero_badge: HeroPortraitBadge
 var _hero_name_lbl: Label
 var _hero_lv_lbl: Label
+var _exp_bar: ProgressBar
 var _hp_bar: ProgressBar
 var _hp_lbl: Label
 var _mp_bar: ProgressBar
@@ -58,11 +60,11 @@ var _item_slot_btns: Array[Button] = []
 var _recall_btn: Button
 var _recovery_btn: Button
 var _summoner_btn: Button
+var _summoner_icon: AtlasTexture
 
 # 右下角技能盘
 var _skill_btns: Array[SkillWheelButton] = []
 var _skill_up_btns: Array[Button] = []
-var _skill_rank_lbls: Array[Label] = []
 var _atk_btn: SkillWheelButton
 var _minion_btn: SkillWheelButton
 var _tower_btn: SkillWheelButton
@@ -82,6 +84,7 @@ var _scoreboard_rows: VBoxContainer
 var _pause_panel: PanelContainer
 var _respawn_panel: PanelContainer
 var _respawn_lbl: Label
+var _respawn_bar: ProgressBar
 var _end_panel: MatchResultPanel
 
 var _floating_texts: Array[Dictionary] = []
@@ -89,6 +92,8 @@ var _recall_bar: ProgressBar
 var _aim_hint_lbl: Label
 var _buff_lbl: Label
 var _audio_btn: Button
+var _diff_btn: Button
+var _diff_desc_lbl: Label
 var _last_gold: int = -1
 var _last_equip_sig: String = ""
 var _last_sec_tick: int = -1
@@ -148,6 +153,14 @@ func _build_ui() -> void:
 	_build_shop_panel()
 	_build_scoreboard_panel()
 	_build_overlays()
+	_disable_focus_recursive(_root)
+
+
+func _disable_focus_recursive(node: Node) -> void:
+	if node is Control:
+		(node as Control).focus_mode = Control.FOCUS_NONE
+	for c in node.get_children():
+		_disable_focus_recursive(c)
 
 
 func _build_top_left() -> void:
@@ -157,16 +170,22 @@ func _build_top_left() -> void:
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(tl)
 
+	var map_clip := Panel.new()
+	map_clip.custom_minimum_size = Vector2(180, 180)
+	map_clip.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+	map_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tl.add_child(map_clip)
 	_minimap = MinimapWidget.new()
 	_minimap.minimap_pan.connect(func(wp: Vector3): minimap_pan.emit(wp))
-	tl.add_child(_minimap)
+	map_clip.add_child(_minimap)
+	_minimap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var gold_row := HBoxContainer.new()
 	gold_row.add_theme_constant_override("separation", 6)
 	tl.add_child(gold_row)
 
 	var shop_btn := Button.new()
-	shop_btn.text = "商店 [P]"
+	_set_button_icon(shop_btn, "shop", "装备商店 [P]")
 	shop_btn.custom_minimum_size = Vector2(88, 32)
 	shop_btn.pressed.connect(toggle_shop)
 	gold_row.add_child(shop_btn)
@@ -229,8 +248,9 @@ func _build_top_center() -> void:
 	_red_score_lbl.add_theme_color_override("font_color", Color(1.0, 0.36, 0.34))
 	hb.add_child(_red_score_lbl)
 
-	var sep := VSeparator.new()
-	hb.add_child(sep)
+	var score_gap := Control.new()
+	score_gap.custom_minimum_size.x = 6
+	hb.add_child(score_gap)
 
 	_kda_lbl = Label.new()
 	_kda_lbl.text = "0 / 0 / 0"
@@ -280,17 +300,18 @@ func _build_top_right() -> void:
 	row.add_child(_cam_lock_btn)
 
 	var tab_btn := Button.new()
-	tab_btn.text = "战绩[Tab]"
+	_set_button_icon(tab_btn, "scoreboard", "战绩 [Tab]")
 	tab_btn.add_theme_font_size_override("font_size", 12)
 	tab_btn.pressed.connect(toggle_scoreboard)
 	row.add_child(tab_btn)
 
 	_audio_btn = Button.new()
-	_audio_btn.text = "音效:开" if GameState.audio_enabled else "静音"
+	_set_button_icon(_audio_btn, "audio", "")
+	_refresh_audio_button()
 	_audio_btn.add_theme_font_size_override("font_size", 12)
 	_audio_btn.pressed.connect(func():
 		GameState.audio_enabled = not GameState.audio_enabled
-		_audio_btn.text = "音效:开" if GameState.audio_enabled else "静音"
+		_refresh_audio_button()
 		GameState.save_data()
 		AudioSynth.sync_bgm_state()
 		if GameState.audio_enabled:
@@ -299,7 +320,7 @@ func _build_top_right() -> void:
 	row.add_child(_audio_btn)
 
 	var pause_btn := Button.new()
-	pause_btn.text = "菜单"
+	_set_button_icon(pause_btn, "menu", "对局菜单 [Esc]")
 	pause_btn.add_theme_font_size_override("font_size", 12)
 	pause_btn.pressed.connect(toggle_pause)
 	row.add_child(pause_btn)
@@ -324,6 +345,34 @@ func _build_top_right() -> void:
 	_kill_feed_box.add_theme_constant_override("separation", 3)
 	_kill_feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr.add_child(_kill_feed_box)
+
+
+func _set_button_icon(button: Button, icon_id: String, hint: String) -> void:
+	button.custom_minimum_size.x = maxf(button.custom_minimum_size.x, 44)
+	button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 36)
+	button.icon = BattleIcons.icon(icon_id)
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", 24)
+	button.tooltip_text = hint
+
+
+func _refresh_audio_button() -> void:
+	_audio_btn.tooltip_text = "音效开启" if GameState.audio_enabled else "音效静音"
+	_audio_btn.modulate = Color.WHITE if GameState.audio_enabled else Color(0.65, 0.70, 0.69)
+
+
+func _style_progress(bar: ProgressBar, height: float, color: Color) -> void:
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color("20332e")
+	track.set_corner_radius_all(ceili(height * 0.5))
+	var fill := track.duplicate() as StyleBoxFlat
+	fill.bg_color = color
+	bar.add_theme_stylebox_override("background", track)
+	bar.add_theme_stylebox_override("fill", fill)
+	bar.custom_minimum_size.y = height
+	bar.show_percentage = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 func _build_banners() -> void:
@@ -364,8 +413,8 @@ func _build_banners() -> void:
 	_banner_panel = PanelContainer.new()
 	_banner_panel.anchor_left = 0.5
 	_banner_panel.anchor_right = 0.5
-	_banner_panel.offset_left = -240
-	_banner_panel.offset_right = 240
+	_banner_panel.offset_left = -310
+	_banner_panel.offset_right = 310
 	_banner_panel.offset_top = 100
 	_banner_panel.offset_bottom = 152
 	_banner_panel.visible = false
@@ -391,7 +440,7 @@ func _build_banners() -> void:
 	_recall_bar.offset_bottom = 12
 	_recall_bar.max_value = 4.0
 	_recall_bar.visible = false
-	_recall_bar.show_percentage = false
+	_style_progress(_recall_bar, 26, Color("407a79"))
 	_root.add_child(_recall_bar)
 	var rlbl := Label.new()
 	rlbl.text = "正在回城..."
@@ -399,6 +448,7 @@ func _build_banners() -> void:
 	rlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rlbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	rlbl.add_theme_font_size_override("font_size", 13)
+	rlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_recall_bar.add_child(rlbl)
 
 
@@ -419,6 +469,7 @@ func _build_bottom_center() -> void:
 	panel.add_child(outer_hb)
 
 	_hero_badge = HeroPortraitBadge.new()
+	_hero_badge.show_border = false
 	_hero_badge.custom_minimum_size = Vector2(76, 76)
 	_hero_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	outer_hb.add_child(_hero_badge)
@@ -453,12 +504,7 @@ func _build_bottom_center() -> void:
 
 	# HP Bar
 	_hp_bar = ProgressBar.new()
-	_hp_bar.custom_minimum_size = Vector2(0, 18)
-	_hp_bar.show_percentage = false
-	var hp_sb := StyleBoxFlat.new()
-	hp_sb.bg_color = Color(0.18, 0.78, 0.34)
-	hp_sb.set_corner_radius_all(4)
-	_hp_bar.add_theme_stylebox_override("fill", hp_sb)
+	_style_progress(_hp_bar, 18, Color("367a51"))
 	vb.add_child(_hp_bar)
 
 	_hp_lbl = Label.new()
@@ -466,16 +512,12 @@ func _build_bottom_center() -> void:
 	_hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hp_lbl.add_theme_font_size_override("font_size", 12)
+	_hp_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hp_bar.add_child(_hp_lbl)
 
 	# MP/Rage Bar
 	_mp_bar = ProgressBar.new()
-	_mp_bar.custom_minimum_size = Vector2(0, 14)
-	_mp_bar.show_percentage = false
-	var mp_sb := StyleBoxFlat.new()
-	mp_sb.bg_color = Color(0.22, 0.58, 0.98)
-	mp_sb.set_corner_radius_all(3)
-	_mp_bar.add_theme_stylebox_override("fill", mp_sb)
+	_style_progress(_mp_bar, 14, Color("38638b"))
 	vb.add_child(_mp_bar)
 
 	_mp_lbl = Label.new()
@@ -483,7 +525,12 @@ func _build_bottom_center() -> void:
 	_mp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_mp_lbl.add_theme_font_size_override("font_size", 11)
+	_mp_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_mp_bar.add_child(_mp_lbl)
+
+	_exp_bar = ProgressBar.new()
+	_style_progress(_exp_bar, 4, Color("c6a364"))
+	vb.add_child(_exp_bar)
 
 	# 装备槽 + 回城/恢复/召唤师技能
 	var util_row := HBoxContainer.new()
@@ -492,9 +539,8 @@ func _build_bottom_center() -> void:
 
 	for i in 6:
 		var slot_btn := Button.new()
-		slot_btn.custom_minimum_size = Vector2(42, 34)
-		slot_btn.text = "-"
-		slot_btn.add_theme_font_size_override("font_size", 11)
+		slot_btn.custom_minimum_size = Vector2(44, 36)
+		slot_btn.tooltip_text = "空装备栏 · 打开商店 [P]"
 		slot_btn.pressed.connect(toggle_shop)
 		util_row.add_child(slot_btn)
 		_item_slot_btns.append(slot_btn)
@@ -505,21 +551,21 @@ func _build_bottom_center() -> void:
 
 	_recall_btn = Button.new()
 	_recall_btn.custom_minimum_size = Vector2(54, 34)
-	_recall_btn.text = "回城[B]"
+	_set_button_icon(_recall_btn, "recall", "回城 [B]")
 	_recall_btn.add_theme_font_size_override("font_size", 12)
 	_recall_btn.pressed.connect(func(): recall_pressed.emit())
 	util_row.add_child(_recall_btn)
 
 	_recovery_btn = Button.new()
 	_recovery_btn.custom_minimum_size = Vector2(54, 34)
-	_recovery_btn.text = "恢复[H]"
+	_set_button_icon(_recovery_btn, "recovery", "恢复 [H]")
 	_recovery_btn.add_theme_font_size_override("font_size", 12)
 	_recovery_btn.pressed.connect(func(): recovery_pressed.emit())
 	util_row.add_child(_recovery_btn)
 
 	_summoner_btn = Button.new()
 	_summoner_btn.custom_minimum_size = Vector2(62, 34)
-	_summoner_btn.text = "闪现[F]"
+	_set_button_icon(_summoner_btn, "flash", "闪现 [F]")
 	_summoner_btn.add_theme_font_size_override("font_size", 12)
 	_summoner_btn.pressed.connect(func(): summoner_pressed.emit())
 	util_row.add_child(_summoner_btn)
@@ -541,26 +587,29 @@ func _build_bottom_right() -> void:
 	# 右下角扇形技能盘
 	_atk_btn = SkillWheelButton.new()
 	_atk_btn.is_primary = true
-	_atk_btn.glyph = "attack"
+	_atk_btn.illustration = BattleIcons.icon("attack")
+	_atk_btn.tooltip_text = "普攻 [Space]"
 	_atk_btn.position = Vector2(236, 152)
 	_atk_btn.size = Vector2(98, 98)
-	_atk_btn.set_visual_state("普攻", "[Space]", 0.0, 1.0, "", Color(0.95, 0.36, 0.24))
+	_atk_btn.set_visual_state(0.0, 1.0, "", Color(0.95, 0.36, 0.24))
 	_atk_btn.pressed.connect(func(): attack_pressed.emit("smart"))
 	br.add_child(_atk_btn)
 
 	_minion_btn = SkillWheelButton.new()
-	_minion_btn.glyph = "minion"
+	_minion_btn.illustration = BattleIcons.icon("minion")
+	_minion_btn.tooltip_text = "补刀 [N]"
 	_minion_btn.position = Vector2(162, 196)
 	_minion_btn.size = Vector2(60, 60)
-	_minion_btn.set_visual_state("补刀", "[N]", 0.0, 1.0, "", Color(0.32, 0.80, 0.48))
+	_minion_btn.set_visual_state(0.0, 1.0, "", Color(0.32, 0.80, 0.48))
 	_minion_btn.pressed.connect(func(): attack_pressed.emit("minion"))
 	br.add_child(_minion_btn)
 
 	_tower_btn = SkillWheelButton.new()
-	_tower_btn.glyph = "tower"
+	_tower_btn.illustration = BattleIcons.icon("tower")
+	_tower_btn.tooltip_text = "推塔 [M]"
 	_tower_btn.position = Vector2(268, 82)
 	_tower_btn.size = Vector2(60, 60)
-	_tower_btn.set_visual_state("推塔", "[M]", 0.0, 1.0, "", Color(0.96, 0.72, 0.24))
+	_tower_btn.set_visual_state(0.0, 1.0, "", Color(0.96, 0.72, 0.24))
 	_tower_btn.pressed.connect(func(): attack_pressed.emit("tower"))
 	br.add_child(_tower_btn)
 
@@ -588,18 +637,9 @@ func _build_bottom_right() -> void:
 		br.add_child(sbtn)
 		_skill_btns.append(sbtn)
 
-		var rank_lbl := Label.new()
-		rank_lbl.position = pos + Vector2(8, 74)
-		rank_lbl.size = Vector2(60, 16)
-		rank_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		rank_lbl.add_theme_font_size_override("font_size", 10)
-		rank_lbl.add_theme_color_override("font_color", Color(0.90, 0.84, 0.60))
-		rank_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		br.add_child(rank_lbl)
-		_skill_rank_lbls.append(rank_lbl)
-
 		var up_btn := Button.new()
-		up_btn.text = "+%s" % keys[i]
+		up_btn.text = "+"
+		up_btn.tooltip_text = "升级技能 [Ctrl+%s]" % keys[i]
 		up_btn.position = pos + upgrade_offsets[i]
 		up_btn.size = Vector2(36, 22)
 		up_btn.add_theme_font_size_override("font_size", 11)
@@ -614,15 +654,17 @@ func _build_bottom_right() -> void:
 
 	# 技能悬停说明
 	_tooltip_panel = PanelContainer.new()
-	_tooltip_panel.position = Vector2(-240, 10)
+	_tooltip_panel.position = Vector2(-240, -47)
 	_tooltip_panel.custom_minimum_size = Vector2(290, 90)
 	_tooltip_panel.visible = false
 	_tooltip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	br.add_child(_tooltip_panel)
 
 	_tooltip_lbl = Label.new()
+	_tooltip_lbl.custom_minimum_size = Vector2(272, 0)
 	_tooltip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tooltip_lbl.add_theme_font_size_override("font_size", 13)
+	_tooltip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tooltip_panel.add_child(_tooltip_lbl)
 
 
@@ -703,10 +745,10 @@ func _build_scoreboard_panel() -> void:
 	_scoreboard_panel.anchor_right = 0.5
 	_scoreboard_panel.anchor_top = 0.5
 	_scoreboard_panel.anchor_bottom = 0.5
-	_scoreboard_panel.offset_left = -350
-	_scoreboard_panel.offset_right = 350
-	_scoreboard_panel.offset_top = -220
-	_scoreboard_panel.offset_bottom = 220
+	_scoreboard_panel.offset_left = -430
+	_scoreboard_panel.offset_right = 430
+	_scoreboard_panel.offset_top = -245
+	_scoreboard_panel.offset_bottom = 245
 	_scoreboard_panel.visible = false
 	_root.add_child(_scoreboard_panel)
 
@@ -744,12 +786,19 @@ func _build_overlays() -> void:
 	_respawn_panel.visible = false
 	_respawn_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_respawn_panel)
+	var respawn_content := VBoxContainer.new()
+	respawn_content.add_theme_constant_override("separation", 6)
+	respawn_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_respawn_panel.add_child(respawn_content)
 	_respawn_lbl = Label.new()
 	_respawn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_respawn_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_respawn_lbl.add_theme_font_size_override("font_size", 18)
 	_respawn_lbl.add_theme_color_override("font_color", Color(1.0, 0.40, 0.35))
-	_respawn_panel.add_child(_respawn_lbl)
+	respawn_content.add_child(_respawn_lbl)
+	_respawn_bar = ProgressBar.new()
+	_style_progress(_respawn_bar, 5, Color("d89b78"))
+	respawn_content.add_child(_respawn_bar)
 
 	# 暂停菜单
 	_pause_panel = PanelContainer.new()
@@ -757,10 +806,10 @@ func _build_overlays() -> void:
 	_pause_panel.anchor_right = 0.5
 	_pause_panel.anchor_top = 0.5
 	_pause_panel.anchor_bottom = 0.5
-	_pause_panel.offset_left = -195
-	_pause_panel.offset_right = 195
-	_pause_panel.offset_top = -205
-	_pause_panel.offset_bottom = 205
+	_pause_panel.offset_left = -205
+	_pause_panel.offset_right = 205
+	_pause_panel.offset_top = -238
+	_pause_panel.offset_bottom = 238
 	_pause_panel.visible = false
 	_root.add_child(_pause_panel)
 
@@ -781,6 +830,22 @@ func _build_overlays() -> void:
 	help_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help_lbl.add_theme_font_size_override("font_size", 13)
 	pvb.add_child(help_lbl)
+
+	_diff_btn = Button.new()
+	_diff_btn.pressed.connect(func():
+		GameState.cycle_ai_difficulty()
+		_refresh_pause_diff_ui()
+		var cfg := GameState.get_ai_difficulty_config()
+		push_kill_feed("电脑难度已调整为：%s" % cfg["name"], Color(1.0, 0.88, 0.42))
+	)
+	pvb.add_child(_diff_btn)
+
+	_diff_desc_lbl = Label.new()
+	_diff_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_diff_desc_lbl.add_theme_font_size_override("font_size", 11)
+	_diff_desc_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.80))
+	pvb.add_child(_diff_desc_lbl)
+	_refresh_pause_diff_ui()
 
 	var s_auto_btn := Button.new()
 	s_auto_btn.text = "自动加点: %s" % ("开" if GameState.auto_level_skills else "关")
@@ -807,7 +872,7 @@ func _build_overlays() -> void:
 		GameState.audio_enabled = not GameState.audio_enabled
 		s_sfx_btn.text = "全局音效: %s" % ("开" if GameState.audio_enabled else "关")
 		if _audio_btn:
-			_audio_btn.text = "音效:开" if GameState.audio_enabled else "静音"
+			_refresh_audio_button()
 		GameState.save_data()
 		AudioSynth.sync_bgm_state()
 	)
@@ -849,23 +914,29 @@ func _refresh_hero_static() -> void:
 	if _hero_badge:
 		_hero_badge.setup(_player.hero_id, _player.team)
 	var sk := SummonerSkillData.get_skill(_player.summoner_id)
-	_summoner_btn.text = "%s[F]" % sk["name"]
+	_summoner_icon = BattleIcons.icon(sk["id"])
+	_summoner_btn.icon = _summoner_icon
+	_summoner_btn.tooltip_text = "%s [F]\n%s" % [sk["name"], sk["desc"]]
 	var accent: Color = _player.hero_def.get("color", Color(0.32, 0.72, 1.0))
 	for i in 3:
 		var sdef: Dictionary = _player.hero_def["skills"][i]
-		_skill_btns[i].glyph = "%s_%s" % [_player.hero_id, String(sdef["key"]).to_lower()]
-		_skill_btns[i].set_visual_state(sdef["short"], "[%s]" % sdef["key"], 0.0, 1.0, "", accent)
+		var icon_id := "%s_%s" % [_player.hero_id, String(sdef["key"]).to_lower()]
+		_skill_btns[i].illustration = BattleIcons.icon(icon_id)
+		_skill_btns[i].max_rank = sdef["cd"].size()
+		_skill_btns[i].set_visual_state(0.0, 1.0, "", accent, _player.skill_levels[i])
 
 	# 初始化顶部双阵营状态条（含头像徽章与阵亡倒计时）
 	_clear_children(_team_strip_box)
 	_team_pips.clear()
 	if arena and arena.has_method("get_all_heroes"):
 		var all_h: Array = arena.get_all_heroes()
+		var pip_style := StyleBoxEmpty.new()
 		for t_id in [GameState.TEAM_BLUE, GameState.TEAM_RED]:
 			for h in all_h:
 				if h.team != t_id:
 					continue
 				var pip := PanelContainer.new()
+				pip.add_theme_stylebox_override("panel", pip_style)
 				pip.custom_minimum_size = Vector2(34, 30)
 				pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				var box := Control.new()
@@ -886,7 +957,7 @@ func _refresh_hero_static() -> void:
 				lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				box.add_child(lbl)
 				_team_strip_box.add_child(pip)
-				_team_pips.append({"hero": h, "panel": pip, "badge": badge, "label": lbl})
+				_team_pips.append({"hero": h, "panel": pip, "badge": badge, "label": lbl, "sig": ""})
 			if t_id == GameState.TEAM_BLUE:
 				var sp := Control.new()
 				sp.custom_minimum_size = Vector2(16, 1)
@@ -916,15 +987,25 @@ func push_kill_feed(text: String, col: Color = Color.WHITE) -> void:
 	_kill_feed_box.add_child(lbl)
 	if _kill_feed_box.get_child_count() > 5:
 		_kill_feed_box.get_child(0).queue_free()
-	get_tree().create_timer(6.0).timeout.connect(func():
+	get_tree().create_timer(6.0, false).timeout.connect(func():
 		if is_instance_valid(lbl):
 			lbl.queue_free()
 	)
 
 
 func spawn_floating_text(world_pos: Vector3, text: String, col: Color, scale_mult: float = 1.0) -> void:
+	var pos := world_pos
+	var bump := 0
+	for ft in _floating_texts:
+		if float(ft["age"]) < 0.22:
+			var fp: Vector3 = ft["pos"]
+			if Vector2(fp.x - pos.x, fp.z - pos.z).length() < 1.2 and absf(fp.y - pos.y) < 0.42:
+				pos.y += 0.42
+				bump += 1
+				if bump >= 3:
+					break
 	_floating_texts.append({
-		"pos": world_pos,
+		"pos": pos,
 		"text": text,
 		"color": col,
 		"scale": scale_mult,
@@ -940,9 +1021,19 @@ func set_aim_hint(show_hint: bool) -> void:
 		_aim_hint_lbl.visible = show_hint
 
 
+func _refresh_pause_diff_ui() -> void:
+	var cfg := GameState.get_ai_difficulty_config()
+	if _diff_btn:
+		_diff_btn.text = "电脑难度: %s (点击切换)" % cfg["name"]
+	if _diff_desc_lbl:
+		_diff_desc_lbl.text = String(cfg["desc"])
+
+
 func toggle_shop() -> void:
 	_shop_panel.visible = not _shop_panel.visible
 	if _shop_panel.visible:
+		if arena and arena.has_method("_cancel_aim"):
+			arena.call("_cancel_aim")
 		_refresh_shop_items()
 
 
@@ -956,6 +1047,12 @@ func toggle_pause() -> void:
 	if _end_panel.visible:
 		return
 	_pause_panel.visible = not _pause_panel.visible
+	if _pause_panel.visible:
+		_shop_panel.visible = false
+		_scoreboard_panel.visible = false
+		_refresh_pause_diff_ui()
+		if arena and arena.has_method("_cancel_aim"):
+			arena.call("_cancel_aim")
 	get_tree().paused = _pause_panel.visible
 	_pause_panel.process_mode = Node.PROCESS_MODE_ALWAYS
 
@@ -1003,6 +1100,7 @@ func _refresh_shop_items() -> void:
 		var btn := Button.new()
 		btn.custom_minimum_size = Vector2(226, 92)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.focus_mode = Control.FOCUS_NONE
 		btn.disabled = owned or not affordable
 		btn.pressed.connect(func():
 			if _player.buy_item(id):
@@ -1050,8 +1148,11 @@ func _refresh_shop_items() -> void:
 	for i in _player.equipment.size():
 		var eq_id := _player.equipment[i]
 		var eq := ItemData.get_item(eq_id)
+		var sell_val := int(round(float(eq.get("cost", 500)) * 0.6))
 		var sb := Button.new()
-		sb.text = "%s\n(点击出售)" % eq["name"]
+		sb.text = "%s\n(+%d金 出售)" % [eq["name"], sell_val]
+		sb.tooltip_text = "%s\n%s" % [eq["name"], eq["desc"]]
+		sb.focus_mode = Control.FOCUS_NONE
 		sb.add_theme_font_size_override("font_size", 11)
 		var slot := i
 		sb.pressed.connect(func():
@@ -1147,6 +1248,8 @@ func _process(dt: float) -> void:
 			var mins := sec_tick / 60
 			var secs := sec_tick % 60
 			_timer_lbl.text = "%02d:%02d" % [mins, secs]
+			if _scoreboard_panel.visible:
+				_refresh_scoreboard()
 		_blue_score_lbl.text = "蜀汉 %d" % int(arena.get("blue_kills"))
 		_red_score_lbl.text = "%d 敌军" % int(arena.get("red_kills"))
 		if _cam_lock_btn and arena.has_method("is_camera_locked"):
@@ -1159,22 +1262,29 @@ func _process(dt: float) -> void:
 			if not is_instance_valid(h):
 				continue
 			if not h.alive:
-				lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-				lbl.add_theme_font_size_override("font_size", 12)
-				lbl.text = "%d" % ceili(maxf(1.0, h.respawn_timer))
-				badge.modulate = Color(0.35, 0.35, 0.40, 0.72)
-				pnl.modulate = Color(0.65, 0.55, 0.55, 0.85)
-				lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38))
+				var dead_sec := ceili(maxf(1.0, h.respawn_timer))
+				var sig := "D:%d" % dead_sec
+				if pip_d["sig"] != sig:
+					pip_d["sig"] = sig
+					lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+					lbl.add_theme_font_size_override("font_size", 12)
+					lbl.text = "%d" % dead_sec
+					badge.modulate = Color(0.35, 0.35, 0.40, 0.72)
+					pnl.modulate = Color(0.65, 0.55, 0.55, 0.85)
+					lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38))
 			else:
 				var ult_ready := h.skill_levels[2] > 0 and h.skill_cooldowns[2] <= 0.1
-				lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-				lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-				lbl.add_theme_font_size_override("font_size", 9)
-				lbl.text = "●" if ult_ready else ""
-				badge.modulate = Color.WHITE
-				pnl.modulate = Color(1.0, 0.94, 0.65) if ult_ready else Color(0.95, 0.95, 0.98)
-				lbl.add_theme_color_override("font_color", Color(0.35, 0.96, 0.48))
+				var sig := "A:%d" % int(ult_ready)
+				if pip_d["sig"] != sig:
+					pip_d["sig"] = sig
+					lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+					lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+					lbl.add_theme_font_size_override("font_size", 9)
+					lbl.text = "●" if ult_ready else ""
+					badge.modulate = Color.WHITE
+					pnl.modulate = Color(1.0, 0.94, 0.65) if ult_ready else Color(0.95, 0.95, 0.98)
+					lbl.add_theme_color_override("font_color", Color(0.35, 0.96, 0.48))
 
 	if _player != null and is_instance_valid(_player):
 		_update_player_hud()
@@ -1187,9 +1297,11 @@ func _update_player_hud() -> void:
 	_kda_lbl.text = "%d / %d / %d" % [_player.kills, _player.deaths, _player.assists]
 	if _player.level >= 15:
 		_hero_lv_lbl.text = "Lv.15 满级"
+		_exp_bar.value = _exp_bar.max_value
 	else:
-		var exp_pct := int(clampf(_player.exp / maxf(1.0, _player.exp_to_next) * 100.0, 0.0, 99.0))
-		_hero_lv_lbl.text = "Lv.%d (%d%%)" % [_player.level, exp_pct]
+		_hero_lv_lbl.text = "Lv.%d" % _player.level
+		_exp_bar.max_value = _player.exp_to_next
+		_exp_bar.value = _player.exp
 
 	if _buff_lbl:
 		var buffs: Array[String] = []
@@ -1240,11 +1352,11 @@ func _update_player_hud() -> void:
 		for idx in 6:
 			if idx < _player.equipment.size():
 				var item := ItemData.get_item(_player.equipment[idx])
-				_item_slot_btns[idx].text = String(item["name"]).substr(0, 3)
-				_item_slot_btns[idx].tooltip_text = "%s (%d金)\n%s" % [item["name"], int(item["cost"]), item["desc"]]
+				var hint := "%s (%d金)\n%s" % [item["name"], int(item["cost"]), item["desc"]]
+				_set_button_icon(_item_slot_btns[idx], BattleIcons.EQUIPMENT_ICONS[item["category"]], hint)
 			else:
-				_item_slot_btns[idx].text = "-"
-				_item_slot_btns[idx].tooltip_text = "空装备栏（点击打开商店 [P]）"
+				_item_slot_btns[idx].icon = null
+				_item_slot_btns[idx].tooltip_text = "空装备栏 · 打开商店 [P]"
 
 		var rec := _player.get_recommended_next_items()
 		for qi in 2:
@@ -1260,46 +1372,59 @@ func _update_player_hud() -> void:
 			else:
 				_quick_buy_ids[qi] = ""
 				_quick_buy_btns[qi].visible = false
+		if _shop_panel.visible:
+			_refresh_shop_items()
 
 	# 技能按钮与CD
 	var accent: Color = _player.hero_def.get("color", Color(0.32, 0.72, 1.0))
 	for i in 3:
-		var sdef: Dictionary = _player.hero_def["skills"][i]
 		var cd := _player.skill_cooldowns[i]
 		var cd_max := _player.get_skill_cd_max(i)
 		var rank := _player.skill_levels[i]
-		_skill_rank_lbls[i].text = "Lv.%d" % rank if rank > 0 else "未学"
 		_skill_up_btns[i].visible = _player.can_upgrade_skill(i)
 		var charge_str := ""
 		var cd_rem := cd
 		if _player.hero_id == "zhugeliang" and i == 1:
 			charge_str = "x%d" % _player.zhuge_e_charges
-			cd_rem = _player.zhuge_e_recharge if _player.zhuge_e_charges == 0 else 0.0
+			if _player.zhuge_e_charges == 0:
+				cd_rem = _player.zhuge_e_recharge
+			elif _player.zhuge_e_lock > 0.05:
+				cd_rem = _player.zhuge_e_lock
+				cd_max = 1.2
+			else:
+				cd_rem = 0.0
 			_skill_btns[i].disabled = not _player.can_cast_skill(i)
 		elif _player.hero_id == "machao" and i == 2 and _player.machao_ult_timer > 0.0:
 			charge_str = "收%d" % _player.machao_recall_charges
-			cd_rem = 0.0
+			cd_rem = _player.machao_recall_lock if _player.machao_recall_lock > 0.05 else 0.0
+			if cd_rem > 0.0:
+				cd_max = 0.16
 			_skill_btns[i].disabled = not _player.can_cast_skill(i)
 		elif cd > 0.05:
 			_skill_btns[i].disabled = true
 		else:
 			cd_rem = 0.0
 			_skill_btns[i].disabled = not _player.can_cast_skill(i)
-		_skill_btns[i].set_visual_state(sdef["short"], "[%s]" % sdef["key"], cd_rem, cd_max, charge_str, accent)
+		_skill_btns[i].set_visual_state(cd_rem, cd_max, charge_str, accent, rank)
 
-	var sk := SummonerSkillData.get_skill(_player.summoner_id)
-	_summoner_btn.text = "%.0fs" % _player.summoner_cd if _player.summoner_cd > 0.1 else "%s[F]" % sk["name"]
 	_summoner_btn.disabled = _player.summoner_cd > 0.1
-	_recovery_btn.text = "%.0fs" % _player.recovery_cd if _player.recovery_cd > 0.1 else "恢复[H]"
+	_summoner_btn.text = "%ds" % ceili(_player.summoner_cd) if _summoner_btn.disabled else ""
+	_summoner_btn.icon = null if _summoner_btn.disabled else _summoner_icon
 	_recovery_btn.disabled = _player.recovery_cd > 0.1
+	_recovery_btn.text = "%ds" % ceili(_player.recovery_cd) if _recovery_btn.disabled else ""
+	_recovery_btn.icon = null if _recovery_btn.disabled else BattleIcons.icon("recovery")
 
 	_recall_bar.visible = _player.is_recalling
 	if _player.is_recalling:
 		_recall_bar.value = 4.0 - _player.recall_timer
 
-	_respawn_panel.visible = not _player.alive and not _end_panel.visible
-	if _respawn_panel.visible:
+	var show_respawn := not _player.alive and not _end_panel.visible
+	if show_respawn:
+		if not _respawn_panel.visible:
+			_respawn_bar.max_value = _player.respawn_timer
+		_respawn_bar.value = _respawn_bar.max_value - _player.respawn_timer
 		_respawn_lbl.text = "英雄阵亡 · 复活倒计时 %.1f 秒" % maxf(0.0, _player.respawn_timer)
+	_respawn_panel.visible = show_respawn
 
 
 func _draw_overhead_layer() -> void:
@@ -1314,7 +1439,7 @@ func _draw_overhead_layer() -> void:
 	# 防御塔与水晶血条
 	if arena.has_method("get_all_towers"):
 		for t in arena.get_all_towers():
-			if not t.alive:
+			if not is_instance_valid(t) or not t.alive:
 				continue
 			var wp: Vector3 = t.global_position + Vector3(0.0, 6.9 if t.tier < 3 else 6.0, 0.0)
 			if cam.is_position_behind(wp):
@@ -1329,10 +1454,10 @@ func _draw_overhead_layer() -> void:
 			if font and t.has_minion_protection and t.team != GameState.TEAM_BLUE:
 				_overhead_layer.draw_string(font, sp + Vector2(-24, -10), "护盾减伤", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.85, 0.4))
 
-	# 小兵血条（仅受伤或附近）
+	# 小兵血条
 	if arena.has_method("get_all_minions"):
 		for mn in arena.get_all_minions():
-			if not mn.alive or not mn.is_visible_to(GameState.TEAM_BLUE):
+			if not is_instance_valid(mn) or not mn.alive or not mn.is_visible_to(GameState.TEAM_BLUE):
 				continue
 			var wp: Vector3 = mn.global_position + Vector3(0.0, 1.8, 0.0)
 			if cam.is_position_behind(wp):
@@ -1347,7 +1472,7 @@ func _draw_overhead_layer() -> void:
 	# 野怪血条
 	if arena.has_method("get_jungle_monsters"):
 		for jb in arena.get_jungle_monsters():
-			if not jb.alive:
+			if not is_instance_valid(jb) or not jb.alive:
 				continue
 			var wp: Vector3 = jb.global_position + Vector3(0.0, 2.8 if jb.is_boss() else 2.2, 0.0)
 			if cam.is_position_behind(wp):
@@ -1364,9 +1489,10 @@ func _draw_overhead_layer() -> void:
 	# 英雄王牌血条（等级+姓名+HP+护盾+蓝/怒+状态标签）
 	if arena.has_method("get_all_heroes"):
 		for h in arena.get_all_heroes():
-			if not h.alive or not h.is_visible_to(GameState.TEAM_BLUE):
+			if not is_instance_valid(h) or not h.alive or not h.is_visible_to(GameState.TEAM_BLUE):
 				continue
-			var wp: Vector3 = h.global_position + Vector3(0.0, 2.95, 0.0)
+			var bar_h := 3.75 if (h.hero_id == "zhangfei" and h.zhangfei_beast_timer > 0.0) else (3.25 if h.hero_id == "guanyu" else 2.95)
+			var wp: Vector3 = h.global_position + Vector3(0.0, bar_h, 0.0)
 			if cam.is_position_behind(wp):
 				continue
 			var sp := cam.unproject_position(wp)
@@ -1385,11 +1511,12 @@ func _draw_overhead_layer() -> void:
 					if x_off < bw * hp_pct:
 						_overhead_layer.draw_line(top_left + Vector2(x_off, 0), top_left + Vector2(x_off, 9), Color(0.05, 0.07, 0.10, 0.72), 1.0)
 
-			# 护盾叠层（裁剪至血条宽度内）
+			# 护盾叠层（紧接血量右端延伸，溢出血条则从右端向左覆盖）
 			if h.shield > 1.0:
-				var sh_w: float = clampf(h.shield / maxf(1.0, h.max_hp), 0.0, 0.5) * bw
-				var sh_x: float = clampf(bw * hp_pct - sh_w * 0.5, 0.0, bw - sh_w)
-				_overhead_layer.draw_rect(Rect2(top_left + Vector2(sh_x, 0), Vector2(sh_w, 9)), Color(1.0, 0.96, 0.72, 0.85), true)
+				var sh_w: float = clampf(h.shield / maxf(1.0, h.max_hp), 0.0, 1.0) * bw
+				var hp_w: float = bw * hp_pct
+				var sh_x: float = minf(hp_w, bw - sh_w)
+				_overhead_layer.draw_rect(Rect2(top_left + Vector2(sh_x, 0), Vector2(sh_w, 9)), Color(0.96, 0.94, 0.80, 0.92), true)
 
 			# 蓝条/怒气条
 			var mp_pct: float = clampf(h.mana / maxf(1.0, h.max_mana), 0.0, 1.0)
@@ -1407,7 +1534,8 @@ func _draw_overhead_layer() -> void:
 				elif h.is_cc_immune():
 					status_tag = " [霸体]"
 				elif h.is_in_bush and h.team == GameState.TEAM_BLUE:
-					status_tag = " [隐匿]"
+					var exposed: bool = h.revealed_timer > 0.0 or (arena.has_method("has_ally_vision_in_bush") and arena.has_ally_vision_in_bush(GameState.TEAM_RED, h.current_bush_idx, h.global_position))
+					status_tag = " [暴露]" if exposed else " [隐匿]"
 				_overhead_layer.draw_string(font, top_left + Vector2(0, -4), "%s%s" % [h.unit_name, status_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.96, 0.78) if h.is_player else Color.WHITE)
 
 	# 伤害飘字

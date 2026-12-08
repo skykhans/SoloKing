@@ -1,6 +1,22 @@
 class_name ArtMaterials
 extends RefCounted
 
+const GROUND_SHADER := """
+uniform sampler2D terrain_noise : repeat_enable, filter_linear_mipmap;
+uniform vec3 shade : source_color = vec3(0.15, 0.24, 0.19);
+uniform vec3 moss : source_color = vec3(0.32, 0.40, 0.27);
+uniform vec3 earth : source_color = vec3(0.42, 0.37, 0.27);
+
+vec3 ground_color(vec2 p) {
+	float patches = texture(terrain_noise, p / 31.0).r;
+	float brush = texture(terrain_noise, mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * p / 13.0 + 0.33).r;
+	float grain = texture(terrain_noise, p / 3.4 + 0.67).r;
+	vec3 color = mix(shade, moss, smoothstep(0.25, 0.75, mix(patches, brush, 0.32)));
+	color = mix(color, earth, smoothstep(0.49, 0.76, brush * 0.65 + (1.0 - patches) * 0.35) * 0.72);
+	return color * (0.85 + grain * 0.29);
+}
+"""
+
 static var _cache: Dictionary = {}
 
 
@@ -11,39 +27,20 @@ static func get_grass_mat() -> ShaderMaterial:
 	shader.code = """
 shader_type spatial;
 render_mode specular_disabled;
-
-uniform vec3 shade : source_color = vec3(0.10, 0.18, 0.16);
-uniform vec3 moss : source_color = vec3(0.28, 0.37, 0.26);
-uniform vec3 earth : source_color = vec3(0.41, 0.36, 0.28);
+""" + GROUND_SHADER + """
 varying vec2 ground;
-
-float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
-	           mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-
 void vertex() {
 	ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 }
 
 void fragment() {
-	float patches = noise(ground * 0.19) * 0.74 + noise(ground * 0.61) * 0.26;
-	vec3 color = mix(shade, moss, smoothstep(0.16, 0.86, patches));
-	color = mix(color, earth, smoothstep(0.57, 0.86, noise(ground * 0.18 + 48.0)) * 0.58);
-	float grain = noise(ground * 6.1) * 0.16 + noise(ground * vec2(3.2, 8.6)) * 0.13;
-	ALBEDO = color * (0.86 + grain);
+	ALBEDO = ground_color(ground);
 	ROUGHNESS = 1.0;
 }
 """
 	var m := ShaderMaterial.new()
 	m.shader = shader
+	m.set_shader_parameter("terrain_noise", _get_terrain_noise())
 	_cache["grass"] = m
 	return m
 
@@ -55,27 +52,28 @@ static func get_road_mat() -> ShaderMaterial:
 	shader.code = """
 shader_type spatial;
 render_mode specular_disabled;
-
+""" + GROUND_SHADER + """
 uniform sampler2D paving : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
-uniform vec3 verge : source_color = vec3(0.28, 0.34, 0.26);
 varying vec2 lane;
+varying vec2 ground;
 
 void vertex() {
 	lane = VERTEX.xz;
+	ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 }
 
 void fragment() {
 	vec3 stone = texture(paving, lane / vec2(8.4, 9.6)).rgb;
 	float edge = abs(UV.x * 2.0 - 1.0);
-	float wear = sin(lane.y * 0.94) * sin(lane.x * 3.8 + lane.y * 1.21);
-	float shoulder = smoothstep(0.83, 0.95, edge + wear * 0.032);
-	float rough_edge = smoothstep(0.94, 1.01, edge + wear * 0.032);
-	ALBEDO = mix(stone * (0.94 + 0.12 * shoulder), verge, rough_edge * 0.75);
+	float wear = texture(terrain_noise, ground / 9.0).r;
+	float worn_edge = smoothstep(0.80 + wear * 0.11, 1.0, edge);
+	ALBEDO = mix(stone * (0.89 + wear * 0.16), ground_color(ground), worn_edge);
 	ROUGHNESS = 0.92;
 }
 """
 	var m := ShaderMaterial.new()
 	m.shader = shader
+	m.set_shader_parameter("terrain_noise", _get_terrain_noise())
 	m.set_shader_parameter("paving", _make_stone_tile_texture(256, Color("666d65"), Color("474e45"), Color("8c9080")))
 	_cache["road"] = m
 	return m
@@ -94,15 +92,42 @@ static func get_road_square_mat() -> StandardMaterial3D:
 	return m
 
 
-static func get_rock_mat() -> StandardMaterial3D:
+static func get_rock_mat() -> ShaderMaterial:
 	if _cache.has("rock"):
 		return _cache["rock"]
-	var tex := _make_rock_texture(128)
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = tex
-	m.vertex_color_use_as_albedo = true
-	m.vertex_color_is_srgb = true
-	m.roughness = 0.90
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode specular_disabled;
+
+uniform sampler2D terrain_noise : repeat_enable, filter_linear_mipmap;
+uniform vec3 slate : source_color = vec3(0.30, 0.36, 0.37);
+uniform vec3 lichen : source_color = vec3(0.38, 0.45, 0.27);
+varying vec3 rock;
+varying vec3 face;
+
+void vertex() {
+	rock = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	face = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+}
+
+void fragment() {
+	vec3 p = rock * vec3(0.20, 0.15, 0.20);
+	vec3 weights = pow(abs(face), vec3(4.0));
+	weights /= dot(weights, vec3(1.0));
+	float grain = dot(weights, vec3(texture(terrain_noise, p.zy).r,
+		texture(terrain_noise, p.xz).r, texture(terrain_noise, p.xy).r));
+	float layer = rock.y * 0.82 + rock.x * 0.17 - rock.z * 0.22 + grain * 0.94;
+	float seam = 1.0 - smoothstep(0.02, 0.15, abs(fract(layer) - 0.5));
+	vec3 color = mix(slate, COLOR.rgb, 0.36) * (0.74 + grain * 0.51 - seam * 0.14);
+	float moss_mask = smoothstep(0.38, 0.88, face.y) * smoothstep(0.33, 0.71, grain);
+	ALBEDO = mix(color, lichen, moss_mask * 0.78);
+	ROUGHNESS = 0.94;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = shader
+	m.set_shader_parameter("terrain_noise", _get_terrain_noise())
 	_cache["rock"] = m
 	return m
 
@@ -207,21 +232,17 @@ static func _make_stone_tile_texture(sz: int, base: Color, seam: Color, highligh
 	return ImageTexture.create_from_image(img)
 
 
-static func _make_rock_texture(sz: int) -> ImageTexture:
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+static func _get_terrain_noise() -> ImageTexture:
+	if _cache.has("terrain_noise"):
+		return _cache["terrain_noise"]
 	var noise := FastNoiseLite.new()
 	noise.seed = 101
-	noise.frequency = 0.04
-	var shadow := Color("92938b")
-	var light := Color("e0dfd4")
-	for y in sz:
-		for x in sz:
-			var mottling := noise.get_noise_2d(x, y)
-			var stratum := sin(y * 0.21 + sin(x * 0.075) * 1.1 + mottling * 1.9)
-			var fissure := smoothstep(0.78, 0.99, stratum)
-			img.set_pixel(x, y, shadow.lerp(light, 0.69 + mottling * 0.29 - fissure * 0.28))
+	noise.frequency = 0.033
+	var img := noise.get_seamless_image(256, 256)
 	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	var texture := ImageTexture.create_from_image(img)
+	_cache["terrain_noise"] = texture
+	return texture
 
 
 static func _make_scale_texture(sz: int, base: Color) -> ImageTexture:

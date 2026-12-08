@@ -4,7 +4,6 @@ extends Control
 signal minimap_pan(world_pos: Vector3)
 
 const INK := Color("14231f")
-const BRONZE := Color("9d8561")
 const BLUE := Color("87d5e9")
 const RED := Color("f08f80")
 const IVORY := Color("f1e4c4")
@@ -93,7 +92,7 @@ func _draw() -> void:
 	for hero: HeroUnit in arena.get_all_heroes():
 		if hero != player and hero.alive and hero.is_visible_to(GameState.TEAM_BLUE):
 			_draw_hero(_world_to_map(hero.global_position, bounds), hero)
-	if player.alive:
+	if player != null and player.alive:
 		_draw_hero(_world_to_map(player.global_position, bounds), player)
 
 	for pg in _pings:
@@ -104,14 +103,6 @@ func _draw() -> void:
 		color.a = 1.0 - progress
 		draw_arc(pp, radius, 0.0, TAU, 28, color, 1.6, true)
 		draw_circle(pp, 2.0, color, true, -1.0, true)
-
-	draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2.ONE), BRONZE, false, 1.0)
-	draw_rect(Rect2(Vector2(3.5, 3.5), size - Vector2.ONE * 7.0), Color(BRONZE, 0.30), false, 1.0)
-	for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]:
-		var inset: Vector2 = Vector2.ONE - corner * 2.0
-		var point: Vector2 = corner * size + inset * 0.5
-		draw_line(point, point + Vector2(inset.x * 9.0, 0.0), IVORY, 1.0)
-		draw_line(point, point + Vector2(0.0, inset.y * 9.0), IVORY, 1.0)
 
 
 func _draw_terrain(bounds: Rect2, config: Dictionary) -> void:
@@ -188,8 +179,9 @@ func _draw_camp(monster: JungleMonster, point: Vector2, font: Font) -> void:
 	var radius := 7.2 if monster.alive else 8.0
 	draw_circle(point, radius, INK, true, -1.0, true)
 	draw_arc(point, radius, 0.0, TAU, 20, rim, 1.0, true)
-	var offset := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x * 0.5
-	draw_string(font, point + Vector2(-offset, 3.5), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, IVORY)
+	if font:
+		var offset := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x * 0.5
+		draw_string(font, point + Vector2(-offset, 3.5), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, IVORY)
 
 
 func _draw_structure(point: Vector2, tower: TowerUnit) -> void:

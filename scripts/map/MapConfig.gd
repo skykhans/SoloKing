@@ -157,7 +157,7 @@ static func _build_5v5() -> Dictionary:
 		"jungle_camps": jungle_camps,
 		"team_size": 5,
 		"wave_interval": 24.0,
-		"passive_gold_per_sec": 4.0,
+		"passive_gold_per_sec": 4.5,
 	}
 
 

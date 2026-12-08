@@ -31,8 +31,8 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_kind: String, p_wps: 
 			attack_range = 6.2
 			attack_speed = 0.78
 			move_speed = 4.2
-			gold_reward = 72
-			exp_reward = 95.0
+			gold_reward = 80
+			exp_reward = 98.0
 		"super":
 			unit_name = "超级兵"
 			max_hp = 2350.0 * scale_mult
@@ -42,8 +42,8 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_kind: String, p_wps: 
 			attack_range = 2.6
 			attack_speed = 0.95
 			move_speed = 4.5
-			gold_reward = 85
-			exp_reward = 110.0
+			gold_reward = 95
+			exp_reward = 115.0
 		"ranged":
 			unit_name = "弩兵"
 			max_hp = 680.0 * scale_mult
@@ -53,8 +53,8 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_kind: String, p_wps: 
 			attack_range = 5.8
 			attack_speed = 0.90
 			move_speed = 4.2
-			gold_reward = 32
-			exp_reward = 45.0
+			gold_reward = 36
+			exp_reward = 48.0
 		_:
 			unit_name = "近战兵"
 			max_hp = 1020.0 * scale_mult
@@ -64,8 +64,8 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_kind: String, p_wps: 
 			attack_range = 2.3
 			attack_speed = 0.92
 			move_speed = 4.2
-			gold_reward = 38
-			exp_reward = 55.0
+			gold_reward = 42
+			exp_reward = 58.0
 
 	hp = max_hp
 	hp_regen = 0.0

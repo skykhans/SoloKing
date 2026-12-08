@@ -84,7 +84,7 @@ func has_clear_line(a: Vector3, b: Vector3) -> bool:
 	if dist < 0.5:
 		return true
 	var steps := maxi(2, int(ceil(dist / (CELL_SIZE * 0.6))))
-	for i in range(1, steps + 1):
+	for i in range(1, steps):
 		var t := float(i) / float(steps)
 		var p := Vector3(lerpf(a.x, b.x, t), 0.0, lerpf(a.z, b.z, t))
 		var c := _world_to_cell(p)

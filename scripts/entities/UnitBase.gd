@@ -47,6 +47,7 @@ var slow_pct: float = 0.0
 var unstoppable_timer: float = 0.0
 var invulnerable_timer: float = 0.0
 var attack_cooldown: float = 0.0
+var omen_debuff_timer: float = 0.0
 
 # 位移/击退
 var knockback_vel: Vector3 = Vector3.ZERO
@@ -156,6 +157,10 @@ func _process_status(dt: float) -> void:
 		unstoppable_timer = maxf(0.0, unstoppable_timer - dt)
 	if invulnerable_timer > 0.0:
 		invulnerable_timer = maxf(0.0, invulnerable_timer - dt)
+	if omen_debuff_timer > 0.0:
+		omen_debuff_timer = maxf(0.0, omen_debuff_timer - dt)
+		if omen_debuff_timer <= 0.0 and has_method("recalc_stats"):
+			call("recalc_stats")
 	if revealed_timer > 0.0:
 		revealed_timer = maxf(0.0, revealed_timer - dt)
 
@@ -373,6 +378,9 @@ func take_damage(source: Node3D, raw_amount: float, dmg_type: String = "physical
 		# 狂暴召唤师技能+10%伤害
 		if src_unit.has_method("is_frenzy_active") and src_unit.is_frenzy_active():
 			raw_amount *= 1.10
+		# 电脑难度敌方伤害系数
+		if src_unit.is_hero() and src_unit.get("is_player") == false and src_unit.team != GameState.TEAM_BLUE:
+			raw_amount *= float(GameState.get_ai_difficulty_config()["enemy_dmg_mult"])
 
 	var final_dmg := raw_amount
 	if dmg_type == "physical":

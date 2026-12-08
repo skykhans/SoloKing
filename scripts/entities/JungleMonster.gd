@@ -25,10 +25,10 @@ func setup(p_arena: Node3D, data: Dictionary) -> void:
 
 	match kind:
 		"boss_overlord":
-			max_hp = 6800.0
-			ad = 195.0
-			armor = 120.0
-			mr = 100.0
+			max_hp = 7800.0
+			ad = 215.0
+			armor = 130.0
+			mr = 110.0
 			attack_range = 3.8
 			attack_speed = 0.85
 			move_speed = 4.6
@@ -38,10 +38,10 @@ func setup(p_arena: Node3D, data: Dictionary) -> void:
 			gold_reward = 220
 			exp_reward = 260.0
 		"boss_tyrant":
-			max_hp = 6200.0
-			ad = 185.0
-			armor = 110.0
-			mr = 95.0
+			max_hp = 7200.0
+			ad = 200.0
+			armor = 120.0
+			mr = 105.0
 			attack_range = 3.6
 			attack_speed = 0.90
 			move_speed = 4.6

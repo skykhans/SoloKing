@@ -27,32 +27,32 @@ func setup(p_arena: Node3D, p_team: int, p_lane: String, p_tier: int, p_name: St
 	global_position = Vector3(pos.x, 0.0, pos.z)
 
 	if p_tier == 3:
-		max_hp = 5200.0 if is_1v1 else 7200.0
-		ad = 380.0
-		armor = 150.0
-		mr = 150.0
+		max_hp = 5600.0 if is_1v1 else 8800.0
+		ad = 400.0
+		armor = 175.0
+		mr = 175.0
 		attack_range = 11.5
 		attack_speed = 1.05
 		unit_radius = 2.4
 	elif p_tier == 2:
-		max_hp = 5400.0
-		ad = 330.0
-		armor = 140.0
-		mr = 140.0
+		max_hp = 6400.0
+		ad = 350.0
+		armor = 155.0
+		mr = 155.0
 		attack_range = 10.5
 		attack_speed = 0.95
 		unit_radius = 1.65
 	else:
-		max_hp = 3800.0 if is_1v1 else 4500.0
-		ad = 290.0
-		armor = 120.0
-		mr = 120.0
+		max_hp = 4000.0 if is_1v1 else 4800.0
+		ad = 300.0
+		armor = 130.0
+		mr = 130.0
 		attack_range = 10.5
 		attack_speed = 0.90
 		unit_radius = 1.55
 
 	hp = max_hp
-	hp_regen = 24.0 if p_tier == 3 else 0.0
+	hp_regen = 45.0 if p_tier == 3 else 0.0
 
 	visual_root = HeroMeshFactory.build_tower_visual(team, tier)
 	add_child(visual_root)
@@ -240,6 +240,9 @@ func _fire_tower_shot(target: UnitBase) -> void:
 		dmg *= (1.0 + 0.35 * float(hero_hit_streak - 1))
 	else:
 		hero_hit_streak = 0
+		if target.unit_type == "minion":
+			var kind_val := str(target.get("kind"))
+			dmg *= 1.20 if (kind_val == "siege" or kind_val == "super") else 1.45
 
 	var col := Color(0.30, 0.78, 1.0) if team == GameState.TEAM_BLUE else Color(1.0, 0.30, 0.24)
 	var muzzle_pos := global_position + Vector3(0.0, 4.1 if tier < 3 else 3.2, 0.0)

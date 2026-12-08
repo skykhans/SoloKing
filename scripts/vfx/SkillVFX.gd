@@ -4,6 +4,8 @@ extends RefCounted
 
 static var _torus_mesh: TorusMesh = null
 static var _sphere_mesh: SphereMesh = null
+static var _beam_mesh: CylinderMesh = null
+static var _pillar_mesh: CylinderMesh = null
 static var _slash_mesh: ArrayMesh
 static var _impact_mesh: QuadMesh
 static var _impact_shader: Shader
@@ -29,6 +31,26 @@ static func _get_sphere() -> SphereMesh:
 		_sphere_mesh.radial_segments = 14
 		_sphere_mesh.rings = 8
 	return _sphere_mesh
+
+
+static func _get_beam_mesh() -> CylinderMesh:
+	if _beam_mesh == null:
+		_beam_mesh = CylinderMesh.new()
+		_beam_mesh.top_radius = 1.0
+		_beam_mesh.bottom_radius = 1.0
+		_beam_mesh.height = 1.0
+		_beam_mesh.radial_segments = 8
+	return _beam_mesh
+
+
+static func _get_pillar_mesh() -> CylinderMesh:
+	if _pillar_mesh == null:
+		_pillar_mesh = CylinderMesh.new()
+		_pillar_mesh.top_radius = 0.35
+		_pillar_mesh.bottom_radius = 1.0
+		_pillar_mesh.height = 1.0
+		_pillar_mesh.radial_segments = 12
+	return _pillar_mesh
 
 
 static func _make_fx_mat(col: Color, alpha: float = 0.82, emission: float = 1.8, vertex_color: bool = false) -> StandardMaterial3D:
@@ -242,11 +264,8 @@ static func spawn_beam(arena: Node3D, from_pos: Vector3, to_pos: Vector3, width:
 	if dist < 0.05:
 		return
 	var mi := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = width
-	cyl.bottom_radius = width
-	cyl.height = dist
-	mi.mesh = cyl
+	mi.mesh = _get_beam_mesh()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := _make_fx_mat(col, 0.92, 2.4)
 	mi.material_override = mat
 	mi.position = (from_pos + to_pos) * 0.5
@@ -254,11 +273,12 @@ static func spawn_beam(arena: Node3D, from_pos: Vector3, to_pos: Vector3, width:
 	var up_vec := Vector3.UP if absf((diff / dist).dot(Vector3.UP)) < 0.98 else Vector3.FORWARD
 	mi.look_at(to_pos, up_vec)
 	mi.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+	mi.scale = Vector3(width, dist, width)
 
 	var tw := arena.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
-	tw.tween_property(mi, "scale", Vector3(0.2, 1.0, 0.2), duration)
+	tw.tween_property(mi, "scale", Vector3(width * 0.2, dist, width * 0.2), duration)
 	tw.chain().tween_callback(mi.queue_free)
 
 
@@ -266,19 +286,17 @@ static func spawn_pillar(arena: Node3D, pos: Vector3, radius: float, height: flo
 	if arena == null:
 		return
 	var mi := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = radius * 0.35
-	cyl.bottom_radius = radius
-	cyl.height = height
-	mi.mesh = cyl
+	mi.mesh = _get_pillar_mesh()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := _make_fx_mat(col, 0.78, 2.2)
 	mi.material_override = mat
 	mi.position = Vector3(pos.x, height * 0.5, pos.z)
+	mi.scale = Vector3(radius, height, radius)
 	arena.add_child(mi)
 
 	var tw := arena.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3(1.35, 1.45, 1.35), duration)
+	tw.tween_property(mi, "scale", Vector3(radius * 1.35, height * 1.45, radius * 1.35), duration)
 	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
 	tw.chain().tween_callback(mi.queue_free)
 

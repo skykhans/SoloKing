@@ -154,39 +154,39 @@ const ITEMS: Dictionary = {
 		"id": "vamp_book", "name": "噬神之书", "category": "法术", "cost": 2090,
 		"color": Color(0.82, 0.22, 0.55),
 		"builds_from": ["spell_tome", "ruby_crystal"],
-		"stats": {"ap": 180.0, "max_hp": 800.0, "cdr": 0.10, "spell_vamp": 0.25},
-		"desc": "+180 法强, +800 生命, +10% 冷却, +25% 法术吸血"
+		"stats": {"ap": 150.0, "max_hp": 800.0, "cdr": 0.10, "spell_vamp": 0.25},
+		"desc": "+150 法强, +800 生命, +10% 冷却, +25% 法术吸血"
 	},
 	"echo_staff": {
 		"id": "echo_staff", "name": "回响之杖", "category": "法术", "cost": 2100,
 		"color": Color(0.55, 0.45, 1.0),
 		"builds_from": ["magic_wand", "spell_tome"],
-		"stats": {"ap": 240.0, "move_speed": 0.45},
+		"stats": {"ap": 200.0, "move_speed": 0.45},
 		"passive": "echo",
-		"desc": "+240 法强, +0.45 移速；技能命中触发法术爆炸(冷却5秒)"
+		"desc": "+200 法强, +0.45 移速；技能命中触发法术爆炸(冷却5秒)"
 	},
 	"scholar_hat": {
 		"id": "scholar_hat", "name": "博学者之怒", "category": "法术", "cost": 2300,
 		"color": Color(0.32, 0.72, 1.0),
 		"builds_from": ["magic_wand"],
-		"stats": {"ap": 240.0},
+		"stats": {"ap": 210.0},
 		"passive": "scholar",
-		"desc": "+240 法强；法术攻击总值额外提升30%"
+		"desc": "+210 法强；法术攻击总值额外提升30%"
 	},
 	"void_staff": {
 		"id": "void_staff", "name": "虚无法杖", "category": "法术", "cost": 2110,
 		"color": Color(0.68, 0.35, 0.95),
 		"builds_from": ["magic_wand", "ruby_crystal"],
-		"stats": {"ap": 240.0, "max_hp": 500.0, "magic_pen_pct": 0.45},
-		"desc": "+240 法强, +500 生命, +45% 法术穿透"
+		"stats": {"ap": 200.0, "max_hp": 500.0, "magic_pen_pct": 0.45},
+		"desc": "+200 法强, +500 生命, +45% 法术穿透"
 	},
 	"moon_orb": {
 		"id": "moon_orb", "name": "炽热支配者", "category": "法术", "cost": 1950,
 		"color": Color(1.0, 0.85, 0.40),
 		"builds_from": ["magic_wand", "mana_gem"],
-		"stats": {"ap": 180.0, "max_mana": 400.0, "mana_regen": 8.0},
+		"stats": {"ap": 150.0, "max_mana": 400.0, "mana_regen": 8.0},
 		"passive": "lifeline",
-		"desc": "+180 法强, +400 法力；生命低于30%时自动解控并获得高额护盾(冷却90秒)"
+		"desc": "+150 法强, +400 法力；生命低于30%时自动解控并获得护盾(冷却90秒)"
 	},
 
 	# 防御 Defense

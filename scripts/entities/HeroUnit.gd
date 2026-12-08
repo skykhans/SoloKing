@@ -13,9 +13,10 @@ var ai_controller: Node = null
 
 # 经济与等级
 var gold: int = 350
+var _gold_frac: float = 0.0
 var total_gold_earned: int = 350
 var exp: float = 0.0
-var exp_to_next: float = 280.0
+var exp_to_next: float = 220.0
 var skill_points: int = 1
 var skill_levels: Array[int] = [0, 0, 0] # Q, E, R
 
@@ -337,7 +338,7 @@ func recalc_stats() -> void:
 			var r_rank := maxi(1, skill_levels[2])
 			armor += 160.0 + 40.0 * float(r_rank - 1)
 			mr += 160.0 + 40.0 * float(r_rank - 1)
-			ad *= 1.25
+			ad *= 1.12
 			attack_range = 11.5
 	elif hero_id == "daqiao":
 		if daqiao_speed_timer > 0.0:
@@ -347,6 +348,8 @@ func recalc_stats() -> void:
 		move_speed *= 1.30
 	if ally_as_buff_timer > 0.0:
 		attack_speed += 0.45
+	if omen_debuff_timer > 0.0:
+		attack_speed = maxf(0.4, attack_speed * 0.75)
 
 	cdr = clampf(cdr, 0.0, 0.40)
 	crit_chance = clampf(crit_chance, 0.0, 0.90)
@@ -362,8 +365,17 @@ func recalc_stats() -> void:
 func gain_gold(amount: int, play_sfx: bool = true) -> void:
 	if amount <= 0:
 		return
-	gold += amount
-	total_gold_earned += amount
+	var actual := amount
+	if not is_player and team != GameState.TEAM_BLUE:
+		var mult := float(GameState.get_ai_difficulty_config().get("enemy_gold_mult", 1.0))
+		if absf(mult - 1.0) > 0.001:
+			var exact := float(amount) * mult + _gold_frac
+			actual = int(floor(exact))
+			_gold_frac = exact - float(actual)
+			if actual <= 0:
+				return
+	gold += actual
+	total_gold_earned += actual
 	if is_player and play_sfx:
 		AudioSynth.play("coin", -12.0, 0.04, 0.12)
 	stats_changed.emit()
@@ -372,11 +384,14 @@ func gain_gold(amount: int, play_sfx: bool = true) -> void:
 func gain_exp(amount: float) -> void:
 	if not alive or level >= 15:
 		return
-	exp += amount
+	var actual := amount
+	if not is_player and team != GameState.TEAM_BLUE:
+		actual *= float(GameState.get_ai_difficulty_config().get("enemy_exp_mult", 1.0))
+	exp += actual
 	while exp >= exp_to_next and level < 15:
 		exp -= exp_to_next
 		level += 1
-		exp_to_next = 280.0 + float(level - 1) * 140.0
+		exp_to_next = 220.0 + float(level - 1) * 95.0
 		skill_points += 1
 		recalc_stats()
 		hp = minf(max_hp, hp + max_hp * 0.14)
@@ -887,7 +902,7 @@ func _update_zhuge_orbs(dt: float) -> void:
 		if target != null:
 			zhuge_orbs -= 1
 			zhuge_orb_fire_timer = 0.36
-			var dmg := 155.0 + float(level) * 18.0 + ap * 0.52
+			var dmg := 130.0 + float(level) * 14.0 + ap * 0.36
 			var proj := Projectile.new()
 			arena.add_child(proj)
 			proj.setup_targeted(arena, self, target, dmg, "magic", 18.5, Color(0.38, 0.88, 1.0), 0.24, false, "zhuge_orb")
@@ -967,12 +982,14 @@ func trigger_echo_passive(impact_pos: Vector3) -> void:
 func on_hit_item_reactions(attacker: UnitBase, final_dmg: float, dmg_type: String, tag: String) -> void:
 	if has_item_passive("omen") and attacker != self:
 		attacker.apply_slow(0.30, 2.5)
+		attacker.omen_debuff_timer = maxf(attacker.omen_debuff_timer, 2.5)
+		attacker.recalc_stats()
 	if has_item_passive("thorns") and dmg_type == "physical" and tag != "thorns" and not attacker.is_structure():
 		attacker.take_damage(self, final_dmg * 0.25, "magic", false, "thorns")
 	if has_item_passive("lifeline") and lifeline_cd <= 0.0 and alive and hp > 0.0 and hp < max_hp * 0.30:
 		lifeline_cd = 90.0
 		cleanse_cc()
-		apply_shield(650.0 + ap * 1.4, 4.0)
+		apply_shield(500.0 + ap * 0.75, 4.0)
 		SkillVFX.spawn_ring(arena, global_position, 2.4, Color(1.0, 0.85, 0.35), 0.35)
 
 
@@ -1059,7 +1076,10 @@ func perform_basic_attack(target: UnitBase) -> bool:
 				var raw_d := Vector3(target.global_position.x - global_position.x, 0.0, target.global_position.z - global_position.z)
 				var d := raw_d.normalized() if raw_d.length_squared() > 0.0004 else -transform.basis.z
 				_start_dash(d, 18.0, 0.22, 0.0, 0.0, 0.0, 2.0)
-				var dmg := (ad * 1.15 * dmg_mult) + target.max_hp * 0.10 + bonus_phys
+				var pct_bonus := target.max_hp * 0.10
+				if target.unit_type == "monster":
+					pct_bonus = minf(pct_bonus, 420.0)
+				var dmg := (ad * 1.15 * dmg_mult) + pct_bonus + bonus_phys
 				if target.is_structure():
 					dmg = ad * 1.1 * dmg_mult
 				target.take_damage(self, dmg, "physical", is_crit, "guanyu_charge_aa")
@@ -1081,7 +1101,7 @@ func perform_basic_attack(target: UnitBase) -> bool:
 				var dist := raw_d.length()
 				var d := raw_d / dist if dist > 0.01 else -transform.basis.z
 				translate_planar(d * minf(dist + 0.5, 4.4))
-				var lunge_dmg := (ad * 1.15 + get_effective_move_speed() * 38.0) * dmg_mult + bonus_phys
+				var lunge_dmg := (ad * 1.15 + get_effective_move_speed() * (22.0 + float(level) * 1.8)) * dmg_mult + bonus_phys
 				_apply_aa_extras(target, lunge_dmg, is_crit)
 				heal(120.0 + ad * 0.35)
 				SkillVFX.spawn_beam(arena, global_position - d * 3.5 + Vector3(0, 1.0, 0), global_position + Vector3(0, 1.0, 0), 0.28, Color(0.45, 0.95, 1.0), 0.25)
@@ -1104,7 +1124,7 @@ func perform_basic_attack(target: UnitBase) -> bool:
 		"zhugeliang":
 			var zdmg := ad * dmg_mult + bonus_phys
 			if has_item_passive("doomsday") and not target.is_structure():
-				zdmg += minf(300.0, target.hp * 0.06)
+				zdmg += minf(280.0, target.hp * 0.06)
 			var proj := Projectile.new()
 			arena.add_child(proj)
 			proj.setup_targeted(arena, self, target, zdmg, "magic" if used_spellblade else "physical", 20.0, Color(0.42, 0.84, 1.0), 0.22, is_crit, "aa")
@@ -1121,13 +1141,14 @@ func perform_basic_attack(target: UnitBase) -> bool:
 			var turret_on := huangzhong_ult_timer > 0.0
 			var dmg := (ad * (1.18 if turret_on else 1.0) + (target.max_hp * 0.02 if turret_on and not target.is_structure() else 0.0)) * dmg_mult + bonus_phys
 			if has_item_passive("doomsday") and not target.is_structure():
-				dmg += minf(300.0, target.hp * 0.06)
+				dmg += minf(280.0, target.hp * 0.06)
 			var proj := Projectile.new()
 			arena.add_child(proj)
 			var col := Color(1.0, 0.48, 0.16) if turret_on else Color(1.0, 0.82, 0.28)
 			proj.setup_targeted(arena, self, target, dmg, "physical", 24.0 if turret_on else 26.0, col, 0.40 if turret_on else 0.22, is_crit, "huangzhong_cannon" if turret_on else "aa")
 			if turret_on:
 				proj.splash_radius = 3.2
+				proj.splash_ratio = 0.60
 				proj.splash_color = Color(1.0, 0.50, 0.18)
 				SkillVFX.spawn_ring(arena, global_position, 1.8, col, 0.20)
 			if red_buff_timer > 0.0 and not target.is_structure():
@@ -1139,7 +1160,7 @@ func perform_basic_attack(target: UnitBase) -> bool:
 		"daqiao":
 			var ddmg := ad * dmg_mult + bonus_phys
 			if has_item_passive("doomsday") and not target.is_structure():
-				ddmg += minf(300.0, target.hp * 0.06)
+				ddmg += minf(280.0, target.hp * 0.06)
 			var proj := Projectile.new()
 			arena.add_child(proj)
 			proj.setup_targeted(arena, self, target, ddmg, "magic" if used_spellblade else "physical", 20.0, Color(0.28, 0.92, 0.90), 0.23, is_crit, "aa")
@@ -1160,9 +1181,9 @@ func _liubei_fire_pellets(target: UnitBase, is_crit: bool, dmg_mult: float, bonu
 	for idx in angles.size():
 		var a: float = angles[idx]
 		var pdir := dir.rotated(Vector3.UP, a)
-		var pellet_dmg := (ad * 0.42 * dmg_mult) + (bonus_phys * 0.25)
+		var pellet_dmg := (ad * 0.38 * dmg_mult) + (bonus_phys * 0.25)
 		if idx == 1 and has_item_passive("doomsday") and not target.is_structure():
-			pellet_dmg += minf(260.0, target.hp * 0.05)
+			pellet_dmg += minf(280.0, target.hp * 0.05)
 		var proj := Projectile.new()
 		arena.add_child(proj)
 		proj.setup_linear(arena, self, global_position, pdir, attack_range + 1.2, 26.0, 0.72, pellet_dmg, "physical", Color(1.0, 0.82, 0.30), false, "liubei_pellet")
@@ -1181,7 +1202,7 @@ func _liubei_fire_pellets(target: UnitBase, is_crit: bool, dmg_mult: float, bonu
 func _apply_aa_extras(target: UnitBase, dmg: float, is_crit: bool) -> void:
 	var total := dmg
 	if has_item_passive("doomsday") and not target.is_structure():
-		total += minf(320.0, target.hp * 0.06)
+		total += minf(280.0, target.hp * 0.06)
 	target.take_damage(self, total, "physical", is_crit, "aa")
 	if red_buff_timer > 0.0 and target.alive and not target.is_structure():
 		target.apply_slow(0.20, 1.5)
@@ -1206,6 +1227,8 @@ func cast_skill(slot: int, target_pos: Vector3) -> bool:
 	face_dir(dir)
 
 	var is_machao_recall := (hero_id == "machao" and slot == 2 and machao_ult_timer > 0.0 and machao_recall_charges > 0)
+	if hero_id == "zhugeliang" and slot == 2 and _find_zhuge_ult_target(target_pos) == null:
+		return false
 	var rank := maxi(1, skill_levels[slot])
 	var cost := 0.0 if is_machao_recall else get_skill_cost(slot)
 	if resource_type == "mana":
@@ -1410,7 +1433,7 @@ func _cast_zhangfei(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> 
 					f.apply_slow(0.40, 1.5)
 				_play_sfx("heavy_hit", -5.0)
 			else:
-				var sh := 480.0 + 130.0 * float(rank - 1) + max_hp * 0.10
+				var sh := 400.0 + 100.0 * float(rank - 1) + max_hp * 0.08
 				apply_shield(sh, 4.0)
 				var allies: Array = arena.get_units_in_radius(global_position, 4.2, team, false, true)
 				for a in allies:
@@ -1447,50 +1470,45 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 	match slot:
 		0:
 			skill_cooldowns[0] = get_skill_cd_max(0)
-			var dmg := 260.0 + 52.0 * float(rank - 1) + ap * 0.68
+			var dmg := 240.0 + 48.0 * float(rank - 1) + ap * 0.52
+			var q_hits: Dictionary = {}
 			for ang in [-0.24, 0.0, 0.24]:
 				var wdir := dir.rotated(Vector3.UP, ang)
 				var p := Projectile.new()
 				arena.add_child(p)
 				p.setup_linear(arena, self, global_position, wdir, 9.5, 22.0, 1.15, dmg, "magic", Color(0.38, 0.85, 1.0), true, "zhuge_q")
+				p.shared_hit_counts = q_hits
+				p.multi_hit_falloff = 0.40
 			AudioSynth.play("magic", -6.0) if is_player else _play_sfx("magic", -6.0)
 		1:
 			if zhuge_e_charges == 3:
 				zhuge_e_recharge = get_skill_cd_max(1)
 			zhuge_e_charges = maxi(0, zhuge_e_charges - 1)
 			zhuge_e_lock = 1.2
-			var dmg := 210.0 + 42.0 * float(rank - 1) + ap * 0.58
+			var dmg := 200.0 + 40.0 * float(rank - 1) + ap * 0.50
 			var origin_pos := global_position
 			var diff := Vector3(target_pos.x - origin_pos.x, 0.0, target_pos.z - origin_pos.z)
 			var dist := minf(diff.length(), 6.8)
 			var dest: Vector3 = arena.resolve_unit_position(origin_pos + dir * dist, unit_radius, false)
 			global_position = dest
 
+			var e_hit_units: Dictionary = {}
 			for center in [origin_pos, dest]:
 				SkillVFX.spawn_aoe_flash(arena, center, 2.3, Color(0.40, 0.88, 1.0), 0.30)
 				SkillVFX.spawn_ring(arena, center, 2.4, Color(0.40, 0.88, 1.0), 0.30)
 				var foes: Array = arena.get_units_in_radius(center, 2.35, team, true, false)
 				for f in foes:
-					f.take_damage(self, dmg, "magic", false, "zhuge_e")
+					var hit_count: int = int(e_hit_units.get(f, 0))
+					var actual_dmg := dmg if hit_count == 0 else dmg * 0.50
+					e_hit_units[f] = hit_count + 1
+					f.take_damage(self, actual_dmg, "magic", false, "zhuge_e")
 					f.apply_slow(0.75, 1.2)
-					if f.is_hero():
+					if f.is_hero() and hit_count == 0:
 						_add_zhuge_mark(1)
 			_play_sfx("magic", -6.0)
 		2:
-			# 锁定目标或距离目标点最近的可见敌方英雄
-			var lock_target: UnitBase = null
-			var best_d := 99999.0
-			var foes: Array = arena.get_units_in_radius(global_position, 12.5, team, true, true)
-			for f in foes:
-				if not f.is_visible_to(team):
-					continue
-				var d := Vector2(f.global_position.x - target_pos.x, f.global_position.z - target_pos.z).length()
-				if d < best_d:
-					best_d = d
-					lock_target = f
+			var lock_target := _find_zhuge_ult_target(target_pos)
 			if lock_target == null:
-				# 退还蓝耗和CD
-				mana = minf(max_mana, mana + get_skill_cost(2))
 				return
 			skill_cooldowns[2] = get_skill_cd_max(2)
 			zhuge_ult_target = lock_target
@@ -1500,11 +1518,27 @@ func _cast_zhugeliang(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -
 			_play_sfx("ult", -6.0)
 
 
+func _find_zhuge_ult_target(target_pos: Vector3) -> UnitBase:
+	if arena == null:
+		return null
+	var lock_target: UnitBase = null
+	var best_d := 99999.0
+	var foes: Array = arena.get_units_in_radius(global_position, 12.5, team, true, true)
+	for f in foes:
+		if not f.is_visible_to(team):
+			continue
+		var d := Vector2(f.global_position.x - target_pos.x, f.global_position.z - target_pos.z).length()
+		if d < best_d:
+			best_d = d
+			lock_target = f
+	return lock_target
+
+
 func _launch_zhuge_spirit_bomb() -> void:
 	if zhuge_ult_target == null or not is_instance_valid(zhuge_ult_target) or not zhuge_ult_target.alive:
 		zhuge_ult_target = null
 		return
-	var dmg := 450.0 + 135.0 * float(zhuge_ult_rank - 1) + ap * 0.90
+	var dmg := 420.0 + 125.0 * float(zhuge_ult_rank - 1) + ap * 0.72
 	var p := Projectile.new()
 	arena.add_child(p)
 	p.setup_targeted(arena, self, zhuge_ult_target, dmg, "magic", 21.0, Color(0.35, 0.90, 1.0), 0.55, false, "zhuge_ult")
@@ -1558,7 +1592,7 @@ func _daqiao_heal_lowest_ally(rank: int) -> void:
 			if pct < min_pct:
 				min_pct = pct
 				lowest = hu
-	var heal_amt := 130.0 + float(level) * 14.0 + 30.0 * float(rank - 1) + ap * 0.35
+	var heal_amt := 100.0 + float(level) * 10.0 + 22.0 * float(rank - 1) + ap * 0.25
 	lowest.heal(heal_amt)
 
 
@@ -1600,7 +1634,7 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 				if f.alive:
 					f.apply_stun(0.85)
 					f.apply_slow(0.40, 1.5)
-			var sh := 380.0 + 80.0 * float(rank - 1) + ap * 0.85
+			var sh := 300.0 + 60.0 * float(rank - 1) + ap * 0.55
 			var allies: Array = arena.get_units_in_radius(center, 3.2, team, false, true)
 			for a in allies:
 				a.apply_shield(sh, 4.0)
@@ -1618,7 +1652,7 @@ func _cast_daqiao(slot: int, rank: int, dir: Vector3, target_pos: Vector3) -> vo
 				f.take_damage(self, dmg, "magic", false, "daqiao_r")
 				if f.alive:
 					f.apply_slow(0.45, 2.2)
-			var sh := 550.0 + 180.0 * float(rank - 1) + ap * 1.10
+			var sh := 440.0 + 140.0 * float(rank - 1) + ap * 0.75
 			var allies: Array = arena.get_units_in_radius(center, 11.0, team, false, true)
 			for a in allies:
 				if a is HeroUnit:
@@ -1820,6 +1854,7 @@ func on_hero_died(killer: Node3D) -> void:
 	invulnerable_timer = 0.0
 	burn_timer = 0.0
 	_burn_tick_accum = 0.0
+	omen_debuff_timer = 0.0
 	blue_buff_timer = 0.0
 	red_buff_timer = 0.0
 	tyrant_buff_timer = 0.0
@@ -1847,7 +1882,7 @@ func on_hero_died(killer: Node3D) -> void:
 			kh.kill_streak += 1
 			kh.multi_kill_count += 1
 			kh.multi_kill_timer = 10.0
-			var bounty := 220 + mini(300, last_shutdown_streak * 50)
+			var bounty := 240 + mini(300, last_shutdown_streak * 50)
 			kh.gain_gold(bounty)
 			kh.gain_exp(220.0 + float(level) * 35.0)
 			for h in recent_hero_hits.keys():
@@ -1855,7 +1890,7 @@ func on_hero_died(killer: Node3D) -> void:
 					if now - float(recent_hero_hits[h]) <= 10.0:
 						var ah := h as HeroUnit
 						ah.assists += 1
-						ah.gain_gold(90)
+						ah.gain_gold(110)
 						ah.gain_exp(100.0)
 	recent_hero_hits.clear()
 
@@ -1865,6 +1900,7 @@ func respawn_at_fountain() -> void:
 	visible = true
 	if arena and arena.has_method("get_fountain_pos"):
 		global_position = arena.get_fountain_pos(team) + Vector3(randf_range(-2.2, 2.2), 0.0, randf_range(-2.2, 2.2))
+	omen_debuff_timer = 0.0
 	recalc_stats()
 	hp = max_hp
 	if resource_type == "mana":

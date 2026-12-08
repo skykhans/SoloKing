@@ -33,7 +33,10 @@ var _move_path: Array[Vector3] = []
 var _has_move_target: bool = false
 var _nav_grid: NavGrid = null
 var _attack_target: UnitBase = null
+var _attack_nav_path: Array[Vector3] = []
+var _attack_nav_timer: float = 0.0
 var _aiming_slot: int = -1
+var _aim_from_hud: bool = false
 var _skill_indicator: SkillIndicator = null
 
 var _wave_timer: float = 3.5
@@ -316,14 +319,14 @@ func _process(dt: float) -> void:
 		return
 	match_time += dt
 
-	# 自然跳钱
+	# 自然跳钱（静默入账，不播金币音效）
 	var gps: float = float(map_config["passive_gold_per_sec"])
 	_passive_gold_accum += gps * dt
 	if _passive_gold_accum >= 1.0:
 		var g_add := int(_passive_gold_accum)
 		_passive_gold_accum -= float(g_add)
 		for h in _heroes:
-			h.gain_gold(g_add)
+			h.gain_gold(g_add, false)
 
 	# 兵线定期刷新
 	_wave_timer -= dt
@@ -347,10 +350,31 @@ func _update_ai_macro(dt: float) -> void:
 	if _macro_timer > 0.0:
 		return
 	_macro_timer = 6.0
-	var boss := get_nearest_epic_boss(Vector3.ZERO)
-	if boss == null:
+	var bosses: Array[JungleMonster] = []
+	for jb in _monsters:
+		if jb.alive and jb.is_boss():
+			bosses.append(jb)
+	if bosses.is_empty():
 		return
 	for t_id in [GameState.TEAM_BLUE, GameState.TEAM_RED]:
+		var centroid := Vector3.ZERO
+		var count := 0
+		for h in _heroes:
+			if h.alive and h.team == t_id and h.hp > h.max_hp * 0.55:
+				centroid += h.global_position
+				count += 1
+		if count == 0:
+			continue
+		centroid /= float(count)
+		var boss: JungleMonster = null
+		var best_bd := 99999.0
+		for b in bosses:
+			var bd := Vector2(b.global_position.x - centroid.x, b.global_position.z - centroid.z).length()
+			if bd < best_bd:
+				best_bd = bd
+				boss = b
+		if boss == null:
+			continue
 		var rallied := 0
 		for h in _heroes:
 			if not h.alive or h.team != t_id or h.ai_controller == null:
@@ -395,16 +419,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					if _cam_locked and _player:
 						_cam_focus = _player.global_position
 				KEY_F1:
-					_on_quick_signal("attack")
+					if not _hud.is_modal_open():
+						_on_quick_signal("attack")
 				KEY_F2:
-					_on_quick_signal("retreat")
+					if not _hud.is_modal_open():
+						_on_quick_signal("retreat")
 				KEY_F3:
-					_on_quick_signal("rally")
+					if not _hud.is_modal_open():
+						_on_quick_signal("rally")
 				KEY_B:
-					if _player:
+					if _player and not _hud.is_modal_open():
 						_player.start_recall()
 				KEY_H:
-					if _player:
+					if _player and not _hud.is_modal_open():
 						_player.cast_recovery()
 				KEY_F:
 					if _player and not _hud.is_modal_open():
@@ -422,17 +449,17 @@ func _unhandled_input(event: InputEvent) -> void:
 					if ke.ctrl_pressed and _player:
 						_player.upgrade_skill(0)
 					elif not _hud.is_modal_open():
-						_begin_aim(0)
+						_begin_aim(0, false)
 				KEY_E, KEY_2:
 					if ke.ctrl_pressed and _player:
 						_player.upgrade_skill(1)
 					elif not _hud.is_modal_open():
-						_begin_aim(1)
+						_begin_aim(1, false)
 				KEY_R, KEY_3:
 					if ke.ctrl_pressed and _player:
 						_player.upgrade_skill(2)
 					elif not _hud.is_modal_open():
-						_begin_aim(2)
+						_begin_aim(2, false)
 		else:
 			match ke.keycode:
 				KEY_Q, KEY_1:
@@ -479,15 +506,18 @@ func _handle_world_click(screen_pos: Vector2, is_right: bool) -> void:
 		return
 
 	if is_right:
-		var clicked_enemy := _find_enemy_near_point(wp, 1.9)
+		var clicked_enemy := _find_enemy_under_cursor(screen_pos, wp)
 		if clicked_enemy != null:
 			_attack_target = clicked_enemy
+			_attack_nav_path.clear()
+			_attack_nav_timer = 0.0
 			_has_move_target = false
 			_player.cancel_recall()
 			SkillVFX.spawn_ring(self, clicked_enemy.global_position, 1.4, Color(1.0, 0.35, 0.30), 0.25)
 			return
 
 	_attack_target = null
+	_attack_nav_path.clear()
 	_move_target = resolve_unit_position(wp, _player.unit_radius, false)
 	_move_path = find_nav_path(_player.global_position, _move_target)
 	_has_move_target = true
@@ -496,13 +526,19 @@ func _handle_world_click(screen_pos: Vector2, is_right: bool) -> void:
 
 
 func _process_player_input(dt: float) -> void:
-	if _player == null or not _player.alive or _player.is_stunned() or _player.dash_active:
+	if _player == null or not _player.alive:
+		if _aiming_slot >= 0:
+			_cancel_aim()
+		return
+	if _player.is_stunned() or _player.dash_active:
+		if _aiming_slot >= 0 and _player.can_cast_skill(_aiming_slot):
+			_show_active_skill_indicator(_aiming_slot)
+		elif _skill_indicator and _skill_indicator.visible:
+			_skill_indicator.hide_indicator()
 		return
 
 	if _aiming_slot >= 0:
-		var sk: Dictionary = _player.hero_def["skills"][_aiming_slot]
-		var wp := _get_smart_aim_pos(float(sk["range"]))
-		_skill_indicator.show_indicator(_player.global_position, wp, sk["indicator"], float(sk["range"]), float(sk.get("radius", 2.0)), _player.hero_def["color"])
+		_show_active_skill_indicator(_aiming_slot)
 
 	if _hud.is_modal_open():
 		return
@@ -523,6 +559,7 @@ func _process_player_input(dt: float) -> void:
 	if move_vec.length_squared() > 0.01:
 		_has_move_target = false
 		_attack_target = null
+		_attack_nav_path.clear()
 		_player.cancel_recall()
 		_player.move_in_dir(move_vec, dt)
 		return
@@ -530,14 +567,27 @@ func _process_player_input(dt: float) -> void:
 	if _attack_target != null:
 		if not is_instance_valid(_attack_target) or not _attack_target.alive or not _attack_target.is_visible_to(_player.team):
 			_attack_target = null
+			_attack_nav_path.clear()
 			_player.walk_speed_norm = 0.0
 		else:
+			_player.cancel_recall()
 			var d := Vector2(_attack_target.global_position.x - _player.global_position.x, _attack_target.global_position.z - _player.global_position.z).length()
 			if d <= _player.attack_range + _attack_target.unit_radius * 0.5:
 				_player.walk_speed_norm = 0.0
 				_player.perform_basic_attack(_attack_target)
 			else:
-				_player.move_in_dir(_attack_target.global_position - _player.global_position, dt)
+				if _nav_grid != null and not _nav_grid.has_clear_line(_player.global_position, _attack_target.global_position):
+					_attack_nav_timer -= dt
+					if _attack_nav_path.is_empty() or _attack_nav_timer <= 0.0:
+						_attack_nav_timer = 0.25
+						_attack_nav_path = find_nav_path(_player.global_position, _attack_target.global_position)
+					while _attack_nav_path.size() > 1 and Vector2(_attack_nav_path[0].x - _player.global_position.x, _attack_nav_path[0].z - _player.global_position.z).length() <= 0.75:
+						_attack_nav_path.remove_at(0)
+					var next_pt: Vector3 = _attack_nav_path[0] if _attack_nav_path.size() > 0 else _attack_target.global_position
+					_player.move_in_dir(next_pt - _player.global_position, dt)
+				else:
+					_attack_nav_path.clear()
+					_player.move_in_dir(_attack_target.global_position - _player.global_position, dt)
 		return
 
 	if _has_move_target:
@@ -564,14 +614,13 @@ func _player_smart_attack(filter: String) -> void:
 		return
 	var target := _find_best_player_aa_target(filter)
 	if target != null:
+		_player.cancel_recall()
+		_attack_target = target
+		_attack_nav_path.clear()
+		_has_move_target = false
 		var d := Vector2(target.global_position.x - _player.global_position.x, target.global_position.z - _player.global_position.z).length()
 		if d <= _player.attack_range + target.unit_radius * 0.55:
-			_attack_target = target
-			_has_move_target = false
 			_player.perform_basic_attack(target)
-		else:
-			_attack_target = target
-			_has_move_target = false
 
 
 func _find_best_player_aa_target(filter: String) -> UnitBase:
@@ -606,17 +655,18 @@ func _find_best_player_aa_target(filter: String) -> UnitBase:
 
 
 func _on_hud_skill_pressed(slot: int) -> void:
-	_begin_aim(slot)
+	_begin_aim(slot, true)
 
 
 func _on_hud_skill_released(slot: int) -> void:
 	_release_aim(slot)
 
 
-func _begin_aim(slot: int) -> void:
+func _begin_aim(slot: int, from_hud: bool = false) -> void:
 	if _player == null or not _player.can_cast_skill(slot):
 		return
 	_aiming_slot = slot
+	_aim_from_hud = from_hud
 	if _hud:
 		_hud.set_aim_hint(true)
 
@@ -625,6 +675,7 @@ func _release_aim(slot: int) -> void:
 	if _aiming_slot != slot:
 		return
 	_aiming_slot = -1
+	_aim_from_hud = false
 	_skill_indicator.hide_indicator()
 	if _hud:
 		_hud.set_aim_hint(false)
@@ -637,9 +688,28 @@ func _release_aim(slot: int) -> void:
 
 func _cancel_aim() -> void:
 	_aiming_slot = -1
+	_aim_from_hud = false
 	_skill_indicator.hide_indicator()
 	if _hud:
 		_hud.set_aim_hint(false)
+
+
+func _show_active_skill_indicator(slot: int) -> void:
+	var sk: Dictionary = _player.hero_def["skills"][slot]
+	var ind_type: String = String(sk["indicator"])
+	var sk_range := float(sk["range"])
+	var sk_rad := float(sk.get("radius", 2.0))
+	if _player.hero_id == "guanyu" and not _player.guanyu_is_charged:
+		if slot == 0:
+			ind_type = "circle"
+			sk_range = 0.0
+			sk_rad = 4.2
+		elif slot == 2:
+			ind_type = "self"
+			sk_range = 0.0
+			sk_rad = 2.6
+	var wp := _get_smart_aim_pos(sk_range)
+	_skill_indicator.show_indicator(_player.global_position, wp, ind_type, sk_range, sk_rad, _player.hero_def["color"])
 
 
 func _get_smart_aim_pos(max_range: float) -> Vector3:
@@ -649,10 +719,10 @@ func _get_smart_aim_pos(max_range: float) -> Vector3:
 	var wp := _screen_to_ground(mpos)
 	if wp != Vector3.INF:
 		var flat := Vector3(wp.x - _player.global_position.x, 0.0, wp.z - _player.global_position.z)
-		# 若鼠标接近屏幕右下技能盘或离英雄过近，智能瞄准最近可见敌人
+		# 若从右下角技能盘点击未拖出技能盘区域，或光标离英雄过近，智能瞄准最近可见敌人
 		var vp_sz := get_viewport().get_visible_rect().size
-		var near_hud_wheel := mpos.x > vp_sz.x - 360.0 and mpos.y > vp_sz.y - 280.0
-		if not near_hud_wheel and flat.length() >= 0.8:
+		var tapped_hud_wheel := _aim_from_hud and mpos.x > vp_sz.x - 360.0 and mpos.y > vp_sz.y - 280.0
+		if not tapped_hud_wheel and flat.length() >= 0.8:
 			return wp
 
 	# 智能锁定范围内最近敌方单位（优先英雄，其次小兵/野怪，最后建筑）
@@ -752,12 +822,13 @@ func _spawn_minion_wave() -> void:
 		if _blue_destroyed_tier2.get(lane_name, false) or red_vanguard:
 			red_kinds.append("super")
 
+		var spacing := 1.1 if is_1v1 else 1.6
 		for i in blue_kinds.size():
 			var m := MinionUnit.new()
 			add_child(m)
 			m.setup(self, GameState.TEAM_BLUE, lane_name, blue_kinds[i], wps, match_min)
 			var dir := (wps[1] - wps[0]).normalized()
-			m.global_position -= dir * (float(i) * 1.6)
+			m.global_position -= dir * (float(i) * spacing)
 			_minions.append(m)
 
 		for i in red_kinds.size():
@@ -765,7 +836,7 @@ func _spawn_minion_wave() -> void:
 			add_child(m)
 			m.setup(self, GameState.TEAM_RED, lane_name, red_kinds[i], rev_wps, match_min)
 			var dir := (rev_wps[1] - rev_wps[0]).normalized()
-			m.global_position -= dir * (float(i) * 1.6)
+			m.global_position -= dir * (float(i) * spacing)
 			_minions.append(m)
 
 
@@ -789,7 +860,7 @@ func _update_heal_relics(dt: float) -> void:
 						r["cooldown"] = 45.0
 						mesh.visible = false
 						SkillVFX.spawn_ring(self, pos, 2.2, Color(0.30, 0.95, 0.45), 0.32)
-						AudioSynth.play("shield", -9.0)
+						play_battle_sfx("shield", pos, -9.0)
 						break
 
 
@@ -854,6 +925,20 @@ func resolve_unit_position(pos: Vector3, radius: float, ignore_obstacles: bool) 
 					x += px if dx >= 0.0 else -px
 				else:
 					z += pz if dz >= 0.0 else -pz
+		for tw in _towers:
+			if not is_instance_valid(tw) or not tw.alive:
+				continue
+			var ped_r := 2.20 if tw.tier == 3 else (1.30 if tw.tier == 2 else 1.15)
+			var min_r := ped_r + radius
+			var tdx := x - tw.global_position.x
+			var tdz := z - tw.global_position.z
+			var td2 := tdx * tdx + tdz * tdz
+			if td2 < min_r * min_r:
+				var td := sqrt(td2)
+				var nx := tdx / td if td > 0.001 else 1.0
+				var nz := tdz / td if td > 0.001 else 0.0
+				x = tw.global_position.x + nx * min_r
+				z = tw.global_position.z + nz * min_r
 
 	return Vector3(x, 0.0, z)
 
@@ -912,6 +997,57 @@ func get_units_in_radius(center: Vector3, radius: float, viewer_team: int, enemi
 	return res
 
 
+func _find_enemy_under_cursor(screen_pos: Vector2, ground_wp: Vector3) -> UnitBase:
+	if _player == null:
+		return null
+	if _camera == null:
+		return _find_enemy_near_point(ground_wp, 1.9)
+	var ray_o := _camera.project_ray_origin(screen_pos)
+	var ray_d := _camera.project_ray_normal(screen_pos)
+	var best: UnitBase = null
+	var best_score := 99999.0
+	var candidates: Array = []
+	for h in _heroes:
+		if is_instance_valid(h) and h.alive and h.team != _player.team and h.is_visible_to(_player.team):
+			candidates.append(h)
+	for tw in _towers:
+		if is_instance_valid(tw) and tw.alive and tw.team != _player.team:
+			candidates.append(tw)
+	for jb in _monsters:
+		if is_instance_valid(jb) and jb.alive:
+			candidates.append(jb)
+	for m in _minions:
+		if is_instance_valid(m) and m.alive and m.team != _player.team and m.is_visible_to(_player.team):
+			candidates.append(m)
+
+	for u_raw in candidates:
+		var u := u_raw as UnitBase
+		var hit_h: float = 4.4 if u.is_structure() else (2.4 if u.is_hero() else 1.5)
+		var hit_r: float = u.unit_radius + (0.85 if u.is_hero() else (0.75 if u.is_structure() else 0.55))
+		var seg_d: float = _ray_to_vertical_segment_dist(ray_o, ray_d, u.global_position, hit_h)
+		if seg_d <= hit_r:
+			var sc: float = seg_d - (0.35 if u.is_hero() else 0.0)
+			if sc < best_score:
+				best_score = sc
+				best = u
+	if best != null:
+		return best
+	return _find_enemy_near_point(ground_wp, 1.65)
+
+
+func _ray_to_vertical_segment_dist(ray_o: Vector3, ray_d: Vector3, base: Vector3, height: float) -> float:
+	var min_d := 99999.0
+	for i in 4:
+		var p := base + Vector3(0.0, height * (float(i) / 3.0), 0.0)
+		var to_p := p - ray_o
+		var proj := maxf(0.0, to_p.dot(ray_d))
+		var closest := ray_o + ray_d * proj
+		var d := closest.distance_to(p)
+		if d < min_d:
+			min_d = d
+	return min_d
+
+
 func _find_enemy_near_point(point: Vector3, max_dist: float) -> UnitBase:
 	var best: UnitBase = null
 	var best_d := max_dist
@@ -967,6 +1103,30 @@ func get_nearest_jungle_monster(pos: Vector3, _team: int) -> UnitBase:
 			best_d = d
 			best = jb
 	return best
+
+
+func get_jungle_camp_for_ai(hero: HeroUnit) -> JungleMonster:
+	if hero == null:
+		return null
+	var best_own: JungleMonster = null
+	var best_own_d := 99999.0
+	var best_any: JungleMonster = null
+	var best_any_d := 99999.0
+	for jb in _monsters:
+		if not jb.alive or jb.is_boss():
+			continue
+		var d := Vector2(jb.global_position.x - hero.global_position.x, jb.global_position.z - hero.global_position.z).length()
+		var diag := jb.global_position.x + jb.global_position.z
+		var is_own := (diag < 2.0) if hero.team == GameState.TEAM_BLUE else (diag > -2.0)
+		if jb.kind == "river_spirit":
+			is_own = d < 18.0
+		if is_own and d < best_own_d:
+			best_own_d = d
+			best_own = jb
+		if d < best_any_d and d < 62.0:
+			best_any_d = d
+			best_any = jb
+	return best_own if best_own != null else best_any
 
 
 func get_nearest_epic_boss(pos: Vector3) -> JungleMonster:
@@ -1044,7 +1204,7 @@ func _apply_unit_separation(dt: float) -> void:
 			var min_d := a.unit_radius + b.unit_radius
 			var d2 := dx * dx + dz * dz
 			if d2 < min_d * min_d:
-				var d := sqrt(maxf(0.0001, d2))
+				var d := sqrt(d2)
 				var push := (min_d - d) * 0.5 * step
 				var nx := dx / d if d > 0.001 else 1.0
 				var nz := dz / d if d > 0.001 else 0.0
@@ -1068,7 +1228,7 @@ func _apply_unit_separation(dt: float) -> void:
 			var min_d := a.unit_radius + b.unit_radius
 			var d2 := dx * dx + dz * dz
 			if d2 < min_d * min_d:
-				var d := sqrt(maxf(0.0001, d2))
+				var d := sqrt(d2)
 				var push := (min_d - d) * 0.45 * step
 				var nx := dx / d if d > 0.001 else 0.707
 				var nz := dz / d if d > 0.001 else 0.707
@@ -1082,9 +1242,9 @@ func on_unit_damaged(victim: UnitBase, attacker: UnitBase, amount: float, dmg_ty
 		return
 	var show_impact := attacker == _player or (victim.is_hero() and attacker.is_hero()) or (victim == _player and attacker.is_structure())
 	if show_impact and amount > 0.0 and victim.is_visible_in_tree() and victim.is_visible_to(GameState.TEAM_BLUE):
-		var direction := victim.global_position - attacker.global_position
-		direction.y = 0.0
-		direction = direction.normalized()
+		var raw_dir := victim.global_position - attacker.global_position
+		raw_dir.y = 0.0
+		var direction := raw_dir.normalized() if raw_dir.length_squared() > 0.0004 else Vector3.FORWARD
 		var height := clampf(victim.unit_radius * 1.65, 0.84, 2.1)
 		var radius := clampf(victim.unit_radius * 1.65, 0.85, 1.45)
 		var impact_pos := victim.global_position + Vector3.UP * height
@@ -1126,13 +1286,14 @@ func on_unit_killed(victim: UnitBase, killer: Node3D) -> void:
 		var mn := victim as MinionUnit
 		if killer_hero != null and killer_hero.team != mn.team:
 			killer_hero.gain_gold(mn.gold_reward)
+			killer_hero.gain_exp(mn.exp_reward)
 			if killer_hero == _player:
 				spawn_floating_text(mn.global_position + Vector3(0, 2.0, 0), "+%d金" % mn.gold_reward, Color(1.0, 0.88, 0.25), 1.1)
 		for h in _heroes:
 			if h.alive and h.team != mn.team:
-				if Vector2(h.global_position.x - mn.global_position.x, h.global_position.z - mn.global_position.z).length() <= 11.5:
-					h.gain_exp(mn.exp_reward)
+				if Vector2(h.global_position.x - mn.global_position.x, h.global_position.z - mn.global_position.z).length() <= 12.5:
 					if h != killer_hero:
+						h.gain_exp(mn.exp_reward)
 						h.gain_gold(int(mn.gold_reward * 0.45))
 	elif victim.unit_type == "monster":
 		var jb := victim as JungleMonster
@@ -1358,6 +1519,19 @@ func get_camera_focus_world() -> Vector3:
 
 func is_camera_locked() -> bool:
 	return _cam_locked
+
+
+func play_battle_sfx(sfx_name: String, world_pos: Vector3, volume_db: float = -6.0, pitch_jitter: float = 0.06, min_interval: float = 0.05) -> void:
+	if match_ended:
+		return
+	var ref_pos := _cam_focus
+	if _cam_locked and _player != null and is_instance_valid(_player) and _player.alive:
+		ref_pos = _player.global_position
+	var d := Vector2(world_pos.x - ref_pos.x, world_pos.z - ref_pos.z).length()
+	if d > 28.0:
+		return
+	var atten := 0.0 if d <= 12.0 else -14.0 * ((d - 12.0) / 16.0)
+	AudioSynth.play(sfx_name, volume_db + atten, pitch_jitter, min_interval)
 
 
 func spawn_floating_text(world_pos: Vector3, text: String, col: Color, scale_mult: float = 1.0) -> void:
